@@ -1,6 +1,6 @@
 # Finance for Windows
 
-Personal finance app in Rust for Windows 11. It shows balances and spending and categorizes transactions automatically. The window uses the Windows 11 look: a navigation pane, Fluent controls, and light or dark mode to match Windows.
+Personal finance app in Rust for Windows 11. It shows balances and spending and categorizes transactions automatically. The window uses the Windows 11 look: a Mica backdrop around the edge, a navigation pane, Fluent controls, and light or dark mode to match Windows. Mica follows the Transparency effects setting in Windows.
 
 For Linux, use [Finance for Linux](https://github.com/maxgreene123/finance-app). For iPhone and Mac, use [Finance for iPhone and Mac](https://github.com/maxgreene123/finance-app-osx). They all read the same data.
 

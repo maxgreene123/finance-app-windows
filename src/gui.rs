@@ -13,6 +13,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, Utc};
 use rusqlite::Connection;
 use slint::winit_030::{WinitWindowAccessor, winit};
+use windows_sys::Win32::Foundation::HWND;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 
 use finance::model::*;
@@ -142,7 +143,13 @@ pub fn run(conn: Connection, db_path: PathBuf, data_dir: PathBuf) -> Result<()> 
     slint::spawn_local(async move {
         let Some(ui) = weak.upgrade() else { return };
         if let Ok(w) = ui.window().winit_window().await {
-            set_caption_color(&w, ui.get_title_bar_color());
+            if let Some(hwnd) = hwnd(&w)
+                && enable_mica(hwnd)
+            {
+                ui.set_backdrop(true);
+            } else {
+                color_title_bar(&ui);
+            }
         }
     })?;
     slint::run_event_loop()?;
@@ -150,28 +157,72 @@ pub fn run(conn: Connection, db_path: PathBuf, data_dir: PathBuf) -> Result<()> 
     Ok(())
 }
 
-/// After a light/dark switch.
-fn color_title_bar(ui: &AppWindow) {
-    let color = ui.get_title_bar_color();
-    ui.window()
-        .with_winit_window(|w| set_caption_color(w, color));
+fn hwnd(w: &winit::window::Window) -> Option<HWND> {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match w.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(h) => Some(h.hwnd.get() as HWND),
+        _ => None,
+    }
 }
 
-/// Gives the title bar the window's background color so it blends in, like
-/// Windows 11 apps with Mica. Windows 10 ignores it.
-fn set_caption_color(w: &winit::window::Window, c: slint::Color) {
-    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+/// Puts the Windows 11 Mica backdrop behind the whole window. The window
+/// background is transparent with `backdrop`, so Mica shows in the title bar,
+/// the navigation pane, and around the content. Returns false before
+/// Windows 11 22H2, which has no system backdrops.
+fn enable_mica(hwnd: HWND) -> bool {
+    use windows_sys::Win32::Graphics::Dwm::{
+        DWMSBT_MAINWINDOW, DWMWA_CAPTION_COLOR, DWMWA_COLOR_NONE, DWMWA_SYSTEMBACKDROP_TYPE,
+        DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
+    };
+    use windows_sys::Win32::UI::Controls::MARGINS;
+
+    let kind = DWMSBT_MAINWINDOW;
+    // No caption fill, so the title bar shows Mica like the rest of the frame.
+    let caption = DWMWA_COLOR_NONE;
+    // -1 margins: DWM draws the backdrop behind the entire client area.
+    let margins = MARGINS {
+        cxLeftWidth: -1,
+        cxRightWidth: -1,
+        cyTopHeight: -1,
+        cyBottomHeight: -1,
+    };
+    // SAFETY: a live HWND owned by this window, 4-byte values, and a MARGINS struct.
+    unsafe {
+        let ok = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_SYSTEMBACKDROP_TYPE as u32,
+            (&raw const kind).cast(),
+            size_of_val(&kind) as u32,
+        ) == 0
+            && DwmExtendFrameIntoClientArea(hwnd, &margins) == 0;
+        if ok {
+            DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_CAPTION_COLOR as u32,
+                (&raw const caption).cast(),
+                size_of_val(&caption) as u32,
+            );
+        }
+        ok
+    }
+}
+
+/// Without Mica: gives the title bar the window's background color so it
+/// blends in. Also re-run after a light/dark switch; Mica follows by itself.
+fn color_title_bar(ui: &AppWindow) {
     use windows_sys::Win32::Graphics::Dwm::{DWMWA_CAPTION_COLOR, DwmSetWindowAttribute};
 
+    if ui.get_backdrop() {
+        return;
+    }
+    let c = ui.get_title_bar_color();
     // COLORREF is 0x00BBGGRR.
     let color = u32::from(c.blue()) << 16 | u32::from(c.green()) << 8 | u32::from(c.red());
-    if let Ok(handle) = w.window_handle()
-        && let RawWindowHandle::Win32(h) = handle.as_raw()
-    {
+    if let Some(Some(hwnd)) = ui.window().with_winit_window(hwnd) {
         // SAFETY: a live HWND owned by this window and a 4-byte COLORREF.
         unsafe {
             DwmSetWindowAttribute(
-                h.hwnd.get() as _,
+                hwnd,
                 DWMWA_CAPTION_COLOR as u32,
                 (&raw const color).cast(),
                 size_of::<u32>() as u32,

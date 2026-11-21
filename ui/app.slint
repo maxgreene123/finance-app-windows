@@ -18,11 +18,14 @@ export component AppWindow inherits Window {
     preferred-height: 820px;
     min-width: 960px;
     min-height: 600px;
-    background: Theme.base;
+    // With Mica the window is transparent and the backdrop shows through
+    // everywhere outside the content layer.
+    in property <bool> backdrop;
+    background: root.backdrop ? transparent : Theme.base;
     default-font-family: Theme.font;
     default-font-size: Theme.body;
 
-    // Title bar color, applied through DWM; theme-changed fires on light/dark switches.
+    // Title bar color without Mica, applied through DWM; theme-changed fires on light/dark switches.
     out property <color> title-bar-color: Theme.base;
     out property <bool> dark: Theme.dark;
     callback theme-changed();

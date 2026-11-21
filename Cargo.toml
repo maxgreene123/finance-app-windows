@@ -22,11 +22,11 @@ rusqlite = { version = "0.43.0", features = ["backup", "bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 # Software renderer: a fraction of Skia's size, and plenty for this UI.
-# unstable-winit-030 reaches the HWND to color the title bar; it is not
+# unstable-winit-030 reaches the HWND for the Mica backdrop; it is not
 # semver-stable, so Slint stays on 1.19.x.
 slint = { version = "~1.19.0", default-features = false, features = ["std", "compat-1-2", "accessibility", "backend-winit", "renderer-software", "unstable-winit-030"] }
 webbrowser = "1.2.7"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_UI_Controls"] }
 
 [build-dependencies]
 slint-build = "~1.19.0"
