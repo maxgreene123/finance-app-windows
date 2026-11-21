@@ -37,7 +37,7 @@ pub const DEFAULT_CATEGORIES: &[(&str, CategoryKind)] = &[
     ("Other", CategoryKind::Expense),
 ];
 
-/// Data folder: `FINANCE_DATA_DIR` if set, otherwise `Documents\finance-data`.
+/// `FINANCE_DATA_DIR`, else `Documents\finance-data`.
 pub fn data_dir() -> Result<PathBuf> {
     if let Ok(dir) = std::env::var("FINANCE_DATA_DIR") {
         return Ok(PathBuf::from(dir));
@@ -48,14 +48,13 @@ pub fn data_dir() -> Result<PathBuf> {
     Ok(docs.join("finance-data"))
 }
 
-/// Where versions before 0.1 kept data (the OS "application data" folder).
+/// Data folder before 0.1.
 fn legacy_data_dir() -> Option<PathBuf> {
     directories::ProjectDirs::from("", "", "finance").map(|d| d.data_dir().to_path_buf())
 }
 
-/// One-time move to the new data folder: if `dir` has no database yet but the
-/// old location does, copy it (a consistent snapshot, including unsaved WAL
-/// pages). The old copy is left in place. Returns the old folder if copied.
+/// Copies a pre-0.1 database into an empty `dir` (snapshot, WAL included).
+/// Leaves the original. Returns the old folder if copied.
 pub fn adopt_legacy_data(dir: &Path) -> Result<Option<PathBuf>> {
     if std::env::var_os("FINANCE_DATA_DIR").is_some() || db_path(dir).exists() {
         return Ok(None);
@@ -104,11 +103,9 @@ fn configure(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-/// Deletes everything Finance stored in `dir` (the database and its SQLite
-/// side files, plus import safety copies in `backups/`) and, with
-/// `include_legacy`, the database left at the pre-0.1 location. Other files in
-/// those folders are left alone.
-/// Close every connection to the database first. Returns what was removed.
+/// Deletes the database, its WAL/SHM files, and `backups/` in `dir` (and the
+/// pre-0.1 folder with `include_legacy`). Other files stay. Close connections
+/// first. Returns what was removed.
 pub fn wipe_files(dir: &Path, include_legacy: bool) -> Result<Vec<PathBuf>> {
     let mut dirs = vec![dir.to_path_buf()];
     if include_legacy
@@ -169,8 +166,6 @@ pub fn migrate(conn: &Connection) -> Result<()> {
     Ok(())
 }
 
-// ---------- meta ----------
-
 pub fn meta_get(conn: &Connection, key: &str) -> Result<Option<String>> {
     Ok(conn
         .query_row("SELECT value FROM meta WHERE key = ?1", [key], |r| r.get(0))
@@ -185,8 +180,6 @@ pub fn meta_set(conn: &Connection, key: &str, value: &str) -> Result<()> {
     )?;
     Ok(())
 }
-
-// ---------- categories ----------
 
 pub fn categories(conn: &Connection) -> Result<Vec<Category>> {
     let mut stmt = conn.prepare("SELECT id, name, kind FROM categories ORDER BY name")?;
@@ -224,8 +217,6 @@ pub fn rename_category(conn: &Connection, id: i64, name: &str) -> Result<()> {
     Ok(())
 }
 
-// ---------- items ----------
-
 pub fn upsert_item(
     conn: &Connection,
     item_id: &str,
@@ -256,8 +247,6 @@ pub fn items(conn: &Connection) -> Result<Vec<Item>> {
     })?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
-
-// ---------- accounts ----------
 
 pub fn upsert_account(conn: &Connection, a: &Account) -> Result<()> {
     conn.execute(
@@ -344,8 +333,6 @@ pub fn net_worth(conn: &Connection) -> Result<Cents> {
     )?)
 }
 
-// ---------- transactions ----------
-
 const TXN_COLS: &str =
     "t.id, t.account_id, t.date, t.name, t.merchant_name, t.amount_cents, t.pending,
                         t.category_id, t.category_source, t.is_transfer, t.notes, t.source";
@@ -369,8 +356,7 @@ fn txn_from_row(r: &Row) -> rusqlite::Result<Txn> {
     })
 }
 
-/// Inserts or updates a transaction from a data source. User-owned fields
-/// (category when set by the user, notes) are preserved on update.
+/// Inserts or updates from a data source; an update keeps category and notes.
 pub fn upsert_txn(conn: &Connection, t: &Txn) -> Result<()> {
     conn.execute(
         "INSERT INTO transactions (id, account_id, date, name, merchant_name, amount_cents, pending,
@@ -541,9 +527,8 @@ pub struct CategoryTotal {
     pub spent_cents: Cents,
 }
 
-/// Spending per expense category between two dates (inclusive). Refunds in a
-/// category reduce its total. Uncategorized outflows are reported separately.
-/// Transfers, income, and hidden accounts are excluded.
+/// Spending per expense category, dates inclusive. Refunds net out; uncategorized
+/// outflows are their own row. Skips transfers, income, and hidden accounts.
 pub fn spending_by_category(
     conn: &Connection,
     from: NaiveDate,
@@ -594,8 +579,6 @@ pub fn cashflow(conn: &Connection, from: NaiveDate, to: NaiveDate) -> Result<Cas
     )?;
     Ok(Cashflow { income, spending })
 }
-
-// ---------- rules ----------
 
 pub fn rules(conn: &Connection) -> Result<Vec<Rule>> {
     let mut stmt = conn.prepare(

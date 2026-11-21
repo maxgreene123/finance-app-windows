@@ -8,8 +8,7 @@ component TxnLine {
     in property <[string]> category-names;
     callback set-category(string, int);
 
-    // ListView reuses rows; picking a category breaks the binding, so
-    // resync the combo whenever the row changes.
+    // ListView reuses rows and a pick breaks the binding: resync on row change.
     changed line => {
         combo.current-index = root.line.category-index;
     }

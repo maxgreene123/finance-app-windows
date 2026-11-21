@@ -1,5 +1,4 @@
-//! Pulls balances and transactions from SimpleFIN Bridge into SQLite, then
-//! re-runs transfer detection and categorization.
+//! SimpleFIN into SQLite, then transfer detection and categorization.
 
 use std::collections::HashSet;
 
@@ -11,8 +10,7 @@ use crate::model::*;
 use crate::simplefin::{self, AccountSet, Bridge, BridgeError, SAccount, STxn};
 use crate::{categorize, db, secrets, transfers};
 
-/// Days re-fetched before the last sync, to pick up late-posting and
-/// pending → posted changes.
+/// Days re-fetched before the last sync, for late posts and pending → posted.
 const OVERLAP_DAYS: i64 = 7;
 const PENDING_MATCH_DAYS: i64 = 7;
 
@@ -49,8 +47,7 @@ pub fn account_id(a: &SAccount) -> String {
     format!("sfin:{}", a.id)
 }
 
-/// SimpleFIN does not report account types, so guess from the account and
-/// institution names and the balance sign.
+/// SimpleFIN has no account types: guess from names and balance sign.
 pub fn guess_kind(name: &str, institution: &str, balance: Cents) -> &'static str {
     let n = name.to_lowercase();
     let inst = institution.to_lowercase();
@@ -111,7 +108,7 @@ pub fn split_mask(name: &str) -> (String, Option<String>) {
             .unwrap()
     });
     let digits = |s: &str| -> String {
-        let d: String = s.chars().filter(|c| c.is_ascii_digit()).collect();
+        let d: String = s.chars().filter(char::is_ascii_digit).collect();
         d[d.len().saturating_sub(4)..].to_string()
     };
     match re.find(name) {
@@ -152,9 +149,8 @@ fn to_txn(account: &str, t: &STxn, today: NaiveDate) -> Option<Txn> {
     })
 }
 
-/// Writes one `/accounts` response. Pending rows inside the fetched window
-/// that the Bridge no longer reports are removed; the user's category and
-/// notes move to the posted transaction that replaced them.
+/// Writes one `/accounts` response. Pending rows the Bridge dropped are
+/// deleted; their user category and notes move to the posted replacement.
 pub fn apply(
     conn: &Connection,
     set: &AccountSet,
@@ -257,8 +253,7 @@ pub fn apply(
     Ok(report)
 }
 
-/// First day to request: a week before the last sync, never more than the
-/// Bridge's 90-day window.
+/// First day to request: `OVERLAP_DAYS` before the last sync, within 90 days.
 pub fn window_start(conn: &Connection, today: NaiveDate) -> Result<NaiveDate> {
     let earliest = today - Duration::days(simplefin::MAX_WINDOW_DAYS);
     let last = db::meta_get(conn, "last_sync")?

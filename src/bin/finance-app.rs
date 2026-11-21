@@ -1,5 +1,4 @@
-// finance-app.exe: the console command. With no arguments it starts
-// finance.exe from the same folder.
+// Console command. No arguments starts finance.exe beside it.
 use std::process::Command;
 
 fn main() {

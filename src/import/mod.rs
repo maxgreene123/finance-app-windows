@@ -38,7 +38,7 @@ fn fnv1a(s: &str) -> String {
 }
 
 fn last4(s: &str) -> Option<String> {
-    let digits: String = s.chars().filter(|c| c.is_ascii_digit()).collect();
+    let digits: String = s.chars().filter(char::is_ascii_digit).collect();
     (digits.len() >= 4).then(|| digits[digits.len() - 4..].to_string())
 }
 
@@ -71,9 +71,8 @@ fn manual_account(
     Ok(())
 }
 
-/// Imports an OFX/QFX/CSV file. With `target`, rows go into that account;
-/// otherwise an OFX file is matched by account number, and anything else
-/// goes into a manual account named after the file.
+/// Imports OFX/QFX/CSV into `target`, else the OFX account number's account,
+/// else a manual account named after the file.
 pub fn import_file(conn: &Connection, path: &Path, target: Option<&str>) -> Result<ImportResult> {
     let bytes = std::fs::read(path).with_context(|| format!("reading {}", path.display()))?;
     let text = String::from_utf8_lossy(&bytes);
@@ -85,30 +84,28 @@ pub fn import_file(conn: &Connection, path: &Path, target: Option<&str>) -> Resu
     let (account_id, source, rows) = if ofx::looks_like_ofx(&text) {
         let st = ofx::parse(&text);
         let mask = st.acct_id.as_deref().and_then(last4);
-        let account_id = match target {
-            Some(t) => t.to_string(),
-            None => {
-                let existing = mask.as_ref().and_then(|m| {
-                    db::accounts(conn)
-                        .ok()?
-                        .into_iter()
-                        .find(|a| a.mask.as_deref() == Some(m.as_str()))
-                        .map(|a| a.id)
-                });
-                match existing {
-                    Some(id) => id,
-                    None => {
-                        let org = st.org.clone().unwrap_or_else(|| stem.clone());
-                        let id = format!("manual:{}", fnv1a(&format!("{org}:{:?}", st.acct_id)));
-                        let kind = if st.is_credit_card {
-                            "credit"
-                        } else {
-                            "depository"
-                        };
-                        manual_account(conn, &id, &org, "Imported", mask.clone(), kind)?;
-                        id
-                    }
-                }
+        let account_id = if let Some(t) = target {
+            t.to_string()
+        } else {
+            let existing = mask.as_ref().and_then(|m| {
+                db::accounts(conn)
+                    .ok()?
+                    .into_iter()
+                    .find(|a| a.mask.as_deref() == Some(m.as_str()))
+                    .map(|a| a.id)
+            });
+            if let Some(id) = existing {
+                id
+            } else {
+                let org = st.org.clone().unwrap_or_else(|| stem.clone());
+                let id = format!("manual:{}", fnv1a(&format!("{org}:{:?}", st.acct_id)));
+                let kind = if st.is_credit_card {
+                    "credit"
+                } else {
+                    "depository"
+                };
+                manual_account(conn, &id, &org, "Imported", mask.clone(), kind)?;
+                id
             }
         };
         if let (Some((bal, _)), Some(acc)) = (st.balance, db::account(conn, &account_id)?)
@@ -133,13 +130,12 @@ pub fn import_file(conn: &Connection, path: &Path, target: Option<&str>) -> Resu
         (account_id, "ofx", rows)
     } else {
         let parsed = csv::parse(&text)?;
-        let account_id = match target {
-            Some(t) => t.to_string(),
-            None => {
-                let id = format!("manual:{}", fnv1a(&stem));
-                manual_account(conn, &id, &stem, "Imported", None, "depository")?;
-                id
-            }
+        let account_id = if let Some(t) = target {
+            t.to_string()
+        } else {
+            let id = format!("manual:{}", fnv1a(&stem));
+            manual_account(conn, &id, &stem, "Imported", None, "depository")?;
+            id
         };
         let mut seen = std::collections::HashMap::<String, usize>::new();
         let rows = parsed
@@ -185,8 +181,7 @@ pub fn import_file(conn: &Connection, path: &Path, target: Option<&str>) -> Resu
     };
     for r in rows {
         let id = format!("{source}:{account_id}:{}", r.id_hint);
-        // Same row from an earlier import of this file, or the same
-        // transaction already pulled by SimpleFIN (same amount within ±2 days).
+        // Already imported, or already synced (same amount within ±2 days).
         let dup = existing.iter().find(|e| {
             !matched.contains(&e.id)
                 && (e.id == id

@@ -125,14 +125,14 @@ pub fn parse(text: &str) -> Result<Vec<CsvTxn>> {
         .from_reader(text.as_bytes());
     let rows: Vec<Vec<String>> = reader
         .records()
-        .filter_map(|r| r.ok())
+        .filter_map(std::result::Result::ok)
         .map(|r| r.iter().map(str::to_string).collect())
         .collect();
     let layout = detect(&rows)?;
     let start = layout.header_row.map_or(0, |i| i + 1);
     let mut out = Vec::new();
     for row in &rows[start..] {
-        let get = |i: usize| row.get(i).map(|s| s.trim()).unwrap_or("");
+        let get = |i: usize| row.get(i).map_or("", |s| s.trim());
         let Some(date) = parse_date(get(layout.date)) else {
             continue;
         };

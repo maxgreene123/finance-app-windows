@@ -1,5 +1,4 @@
-//! Command line shared by `finance.exe` (the app) and `finance-app.exe` (the
-//! console command). With no arguments it opens the app.
+//! Command line for both binaries. No arguments opens the app.
 
 use std::path::{Path, PathBuf};
 
@@ -10,7 +9,7 @@ use crate::model::format_money;
 use crate::simplefin::Bridge;
 use crate::{backup, db, import, sync};
 
-/// Opens the app window: (database, database path, data folder).
+/// Opens the app: (database, database path, data folder).
 pub type OpenApp = fn(Connection, PathBuf, PathBuf) -> Result<()>;
 
 pub fn run(open_app: OpenApp) -> Result<()> {

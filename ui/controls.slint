@@ -1,7 +1,6 @@
 import { Button, Spinner } from "std-widgets.slint";
 import { Theme, Icon } from "theme.slint";
 
-// Type ramp.
 export component Caption inherits Text {
     font-size: Theme.caption;
     color: Theme.secondary;
@@ -47,7 +46,7 @@ export component Glyph inherits Text {
     accessible-role: none;
 }
 
-// Rounded card on the content layer. Children are stacked vertically.
+// Card; children stack vertically.
 export component Card inherits Rectangle {
     in property <length> pad: 16px;
     in property <length> spacing: 8px;
@@ -62,7 +61,7 @@ export component Card inherits Rectangle {
     }
 }
 
-// Transparent button (command bar style): optional icon, optional label.
+// Command bar button: icon and/or label.
 export component SubtleButton {
     in property <string> icon;
     in property <string> text;
@@ -120,7 +119,7 @@ export component SubtleButton {
     }
 }
 
-// NavigationView item: icon, label, optional second line, accent pill when selected.
+// NavigationView item with optional detail line and selection pill.
 export component NavItem {
     in property <string> icon;
     in property <string> text;
@@ -200,8 +199,7 @@ export component NavItem {
     }
 }
 
-// InfoBar: severity "info", "success", "caution", or "error". Children are
-// action buttons shown before the close button.
+// InfoBar: severity info, success, caution, or error. Children: actions.
 export component InfoBar inherits Rectangle {
     in property <string> severity: "info";
     in property <string> message;
@@ -247,7 +245,7 @@ export component InfoBar inherits Rectangle {
     }
 }
 
-// Windows 11 settings card: icon, header, description, and controls on the right.
+// Settings card; children are the controls on the right.
 export component SettingsCard inherits Rectangle {
     in property <string> icon;
     in property <string> header;
@@ -317,7 +315,6 @@ export component MonthNav {
     }
 }
 
-// Category spending row: name, accent bar, amount.
 export component SpendBar {
     in property <string> category;
     in property <string> amount;
@@ -353,7 +350,7 @@ export component SpendBar {
     }
 }
 
-// Modal ContentDialog over a smoke layer. Children are the dialog body.
+// Modal ContentDialog; children are the body.
 export component ContentDialog inherits Rectangle {
     in property <string> title;
     in property <string> primary-text;
@@ -365,7 +362,7 @@ export component ContentDialog inherits Rectangle {
 
     background: Theme.smoke;
     forward-focus: scope;
-    // Swallow clicks so the page behind can't be used.
+    // Blocks clicks to the page behind.
     TouchArea { }
 
     scope := FocusScope {

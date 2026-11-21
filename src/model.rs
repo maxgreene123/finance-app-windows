@@ -1,5 +1,4 @@
-//! Core data types. Money is stored as signed integer cents:
-//! negative amounts are outflows, positive amounts are inflows.
+//! Core types. Money is signed integer cents: negative out, positive in.
 
 use chrono::NaiveDate;
 
@@ -90,7 +89,7 @@ pub struct Account {
     pub updated_at: Option<String>,
 }
 
-/// How accounts are grouped on the dashboard.
+/// Dashboard account groups.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum AccountGroup {
     Checking,
@@ -116,9 +115,8 @@ impl AccountGroup {
         }
     }
 
-    /// Savings and investment accounts count as investing. SimpleFIN reports
-    /// checking and savings alike as "depository", so savings is told apart
-    /// by name.
+    /// Savings counts as investing. SimpleFIN calls checking and savings both
+    /// "depository", so savings is told apart by name.
     pub fn of(a: &Account) -> Self {
         match a.kind.as_str() {
             "credit" => AccountGroup::CreditCards,

@@ -1,11 +1,9 @@
-//! Built-in merchant rules. Patterns are normalized with `normalize_merchant`
-//! and matched on word boundaries; the longest matching pattern wins, so
-//! "UBER EATS" beats "UBER".
+//! Built-in merchant rules, normalized with `normalize_merchant` and matched on
+//! word boundaries. The longest wins ("UBER EATS" over "UBER").
 
 use super::Sign::{self, Any, Inflow, Outflow};
 
 pub static DEFAULT_RULES: &[(&str, Sign, &str)] = &[
-    // Income
     ("PAYROLL", Inflow, "Income"),
     ("DIRECT DEP", Inflow, "Income"),
     ("DIR DEP", Inflow, "Income"),
@@ -20,7 +18,6 @@ pub static DEFAULT_RULES: &[(&str, Sign, &str)] = &[
     ("REWARDS REDEMPTION", Inflow, "Income"),
     ("STATEMENT CREDIT", Inflow, "Income"),
     ("CASH DEPOSIT", Inflow, "Income"),
-    // Transfers and card payments
     ("AUTOPAY", Any, "Transfers"),
     ("AUTOMATIC PAYMENT", Any, "Transfers"),
     ("ONLINE PAYMENT", Any, "Transfers"),
@@ -44,13 +41,11 @@ pub static DEFAULT_RULES: &[(&str, Sign, &str)] = &[
     ("PURCHASE INTO", Any, "Transfers"),
     ("REDEMPTION INTO", Any, "Transfers"),
     ("REDEMPTION FROM", Any, "Transfers"),
-    // Rent & Mortgage
     ("RENT PAYMENT", Outflow, "Rent & Mortgage"),
     ("BILT RENT", Outflow, "Rent & Mortgage"),
     ("MORTGAGE", Outflow, "Rent & Mortgage"),
     ("MTG PYMT", Outflow, "Rent & Mortgage"),
     ("RENT", Outflow, "Rent & Mortgage"),
-    // Groceries
     ("TRADER JOE'S", Any, "Groceries"),
     ("WHOLE FOODS", Any, "Groceries"),
     ("WHOLEFDS", Any, "Groceries"),
@@ -71,7 +66,6 @@ pub static DEFAULT_RULES: &[(&str, Sign, &str)] = &[
     ("INSTACART", Any, "Groceries"),
     ("COSTCO WHSE", Any, "Groceries"),
     ("SAMS CLUB", Any, "Groceries"),
-    // Dining
     ("DOORDASH", Any, "Dining"),
     ("UBER EATS", Any, "Dining"),
     ("GRUBHUB", Any, "Dining"),
@@ -113,7 +107,6 @@ pub static DEFAULT_RULES: &[(&str, Sign, &str)] = &[
     ("BEN & JERRYS", Any, "Dining"),
     ("CRUMBL", Any, "Dining"),
     ("CONCESSIONS", Outflow, "Dining"),
-    // Gas
     ("SHELL", Outflow, "Gas"),
     ("SHELL OIL", Outflow, "Gas"),
     ("EXXON", Outflow, "Gas"),
@@ -143,7 +136,6 @@ pub static DEFAULT_RULES: &[(&str, Sign, &str)] = &[
     ("RACEWAY", Outflow, "Gas"),
     ("QT", Outflow, "Gas"),
     ("BUC-EE'S", Outflow, "Gas"),
-    // Auto & Transport
     ("UBER", Any, "Auto & Transport"),
     ("LYFT", Any, "Auto & Transport"),
     ("PARKMOBILE", Any, "Auto & Transport"),
@@ -159,7 +151,6 @@ pub static DEFAULT_RULES: &[(&str, Sign, &str)] = &[
     ("MTA", Any, "Auto & Transport"),
     ("DMV", Any, "Auto & Transport"),
     ("CAR WASH", Any, "Auto & Transport"),
-    // Subscriptions
     ("NETFLIX", Any, "Subscriptions"),
     ("SPOTIFY", Any, "Subscriptions"),
     ("HULU", Any, "Subscriptions"),
@@ -187,7 +178,6 @@ pub static DEFAULT_RULES: &[(&str, Sign, &str)] = &[
     ("MULLVAD", Any, "Subscriptions"),
     ("NORDVPN", Any, "Subscriptions"),
     ("CHATGPT", Any, "Subscriptions"),
-    // Home
     ("HOME DEPOT", Any, "Home"),
     ("LOWE'S", Any, "Home"),
     ("LOWES", Any, "Home"),
@@ -195,7 +185,6 @@ pub static DEFAULT_RULES: &[(&str, Sign, &str)] = &[
     ("ACE HARDWARE", Any, "Home"),
     ("WAYFAIR", Any, "Home"),
     ("IKEA", Any, "Home"),
-    // Shopping
     ("AMAZON", Any, "Shopping"),
     ("AMZN", Any, "Shopping"),
     ("AMAZON.COM", Any, "Shopping"),
@@ -219,7 +208,6 @@ pub static DEFAULT_RULES: &[(&str, Sign, &str)] = &[
     ("NEWEGG", Any, "Shopping"),
     ("MICRO CENTER", Any, "Shopping"),
     ("COSTCO", Any, "Shopping"),
-    // Utilities
     ("COMCAST", Any, "Utilities"),
     ("XFINITY", Any, "Utilities"),
     ("VERIZON", Any, "Utilities"),
@@ -234,14 +222,12 @@ pub static DEFAULT_RULES: &[(&str, Sign, &str)] = &[
     ("DOMINION ENERGY", Any, "Utilities"),
     ("GOOGLE FI", Any, "Utilities"),
     ("MINT MOBILE", Any, "Utilities"),
-    // Insurance
     ("GEICO", Any, "Insurance"),
     ("PROGRESSIVE", Any, "Insurance"),
     ("STATE FARM", Any, "Insurance"),
     ("ALLSTATE", Any, "Insurance"),
     ("LIBERTY MUTUAL", Any, "Insurance"),
     ("LEMONADE", Any, "Insurance"),
-    // Healthcare
     ("CVS", Any, "Healthcare"),
     ("CVS/PHARMACY", Any, "Healthcare"),
     ("WALGREENS", Any, "Healthcare"),
@@ -252,7 +238,6 @@ pub static DEFAULT_RULES: &[(&str, Sign, &str)] = &[
     ("QUEST DIAGNOSTICS", Any, "Healthcare"),
     ("DENTAL", Any, "Healthcare"),
     ("MEDICAL", Any, "Healthcare"),
-    // Entertainment
     ("STEAMGAMES", Any, "Entertainment"),
     ("STEAM PURCHASE", Any, "Entertainment"),
     ("PLAYSTATION", Any, "Entertainment"),
@@ -268,7 +253,6 @@ pub static DEFAULT_RULES: &[(&str, Sign, &str)] = &[
     ("XSOLLA", Any, "Entertainment"),
     ("EPIC GAMES", Any, "Entertainment"),
     ("RIOT GAMES", Any, "Entertainment"),
-    // Travel
     ("DELTA AIR", Any, "Travel"),
     ("UNITED AIRLINES", Any, "Travel"),
     ("AMERICAN AIRLINES", Any, "Travel"),
@@ -290,7 +274,6 @@ pub static DEFAULT_RULES: &[(&str, Sign, &str)] = &[
     ("ENTERPRISE RENT", Any, "Travel"),
     ("AVIS", Any, "Travel"),
     ("AMTRAK", Any, "Travel"),
-    // Personal Care
     ("GREAT CLIPS", Any, "Personal Care"),
     ("SUPERCUTS", Any, "Personal Care"),
     ("SEPHORA", Any, "Personal Care"),
@@ -300,30 +283,24 @@ pub static DEFAULT_RULES: &[(&str, Sign, &str)] = &[
     ("LA FITNESS", Any, "Personal Care"),
     ("ANYTIME FITNESS", Any, "Personal Care"),
     ("CLIMBING", Any, "Personal Care"),
-    // Education
     ("TUITION", Any, "Education"),
     ("COURSERA", Any, "Education"),
     ("UDEMY", Any, "Education"),
-    // Gifts & Donations
     ("GOFUNDME", Any, "Gifts & Donations"),
     ("DONATION", Any, "Gifts & Donations"),
     ("RED CROSS", Any, "Gifts & Donations"),
-    // Fees & Interest
     ("INTEREST CHARGE", Outflow, "Fees & Interest"),
     ("LATE FEE", Outflow, "Fees & Interest"),
     ("ANNUAL FEE", Outflow, "Fees & Interest"),
     ("MONTHLY SERVICE FEE", Outflow, "Fees & Interest"),
     ("FOREIGN TRANSACTION FEE", Outflow, "Fees & Interest"),
     ("OVERDRAFT", Outflow, "Fees & Interest"),
-    // Cash
     ("ATM WITHDRAWAL", Outflow, "Cash & ATM"),
     ("ATM CASH", Outflow, "Cash & ATM"),
     ("CASH WITHDRAWAL", Outflow, "Cash & ATM"),
-    // Pets
     ("PETCO", Any, "Pets"),
     ("PETSMART", Any, "Pets"),
     ("CHEWY", Any, "Pets"),
-    // Taxes
     ("IRS", Any, "Taxes"),
     ("US TREASURY", Any, "Taxes"),
     ("STATE TAX", Any, "Taxes"),

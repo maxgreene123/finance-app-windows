@@ -1,11 +1,6 @@
-//! Encrypted backup files for moving everything to another computer:
-//! accounts, transactions, categories, rules, balance history, and
-//! (optionally) the SimpleFIN connection.
-//!
-//! File layout: `FINBAK1\0` | 16-byte salt | 24-byte nonce | ciphertext.
-//! The key comes from the passphrase via Argon2id; the payload is sealed
-//! with XChaCha20-Poly1305, so a wrong passphrase or a damaged file is
-//! detected instead of producing garbage.
+//! Encrypted `.finbak` backups of all data, optionally with the SimpleFIN key.
+//! Layout: `FINBAK1\0` | salt (16) | nonce (24) | ciphertext. Argon2id key,
+//! XChaCha20-Poly1305 seal: a wrong passphrase or damaged file fails cleanly.
 
 use std::path::{Path, PathBuf};
 
@@ -29,7 +24,7 @@ struct Payload {
     version: u32,
     created: String,
     simplefin_access_url: Option<String>,
-    /// The whole SQLite database (from `VACUUM INTO`), base64.
+    /// Whole database from `VACUUM INTO`, base64.
     database: String,
 }
 
@@ -123,7 +118,6 @@ pub fn decrypt(file: &[u8], passphrase: &str) -> Result<Vec<u8>> {
         .map_err(|_| anyhow::anyhow!("wrong passphrase, or the backup file is damaged"))
 }
 
-/// Writes an encrypted backup of everything to `out`.
 pub fn export(
     conn: &Connection,
     scratch_dir: &Path,
@@ -156,9 +150,8 @@ pub fn export(
     Ok(summary)
 }
 
-/// Replaces all data in `conn` with the backup at `file`. The current data is
-/// first saved to `<data dir>/backups/before-import-<time>.db`, whose path is
-/// returned along with what was restored.
+/// Replaces all data with the backup. Current data is saved first to
+/// `backups/before-import-<time>.db`; returns that path.
 pub fn import(
     conn: &mut Connection,
     data_dir: &Path,

@@ -1,9 +1,7 @@
 //! SimpleFIN Bridge client (https://www.simplefin.org/protocol.html).
-//!
-//! Setup: the user creates a setup token on bridge.simplefin.org. Claiming it
-//! (one POST) returns an access URL with embedded credentials; that URL is the
-//! only secret and lives in Windows Credential Manager. `GET {access}/accounts` returns
-//! balances and transactions for every bank connected on the Bridge.
+//! Claiming a one-time setup token returns an access URL with embedded
+//! credentials, the only secret (kept in Credential Manager).
+//! `GET {access}/accounts` returns every connected bank's data.
 
 use std::time::Duration;
 
@@ -97,8 +95,7 @@ impl AccountSet {
                 .get("msg")
                 .or_else(|| o.get("message"))
                 .and_then(Value::as_str)
-                .map(str::to_string)
-                .unwrap_or_else(|| v.to_string()),
+                .map_or_else(|| v.to_string(), str::to_string),
             other => other.to_string(),
         };
         let mut out: Vec<String> = self.errlist.iter().map(text).collect();
@@ -222,14 +219,13 @@ impl Bridge {
             .transpose()
     }
 
-    /// Like `from_settings`, but an error when not connected.
+    /// `from_settings`, but not connected is an error.
     pub fn connected() -> Result<Self> {
         Self::from_settings()?
             .context("SimpleFIN is not connected: paste a setup token in Settings")
     }
 
-    /// Accounts and transactions posted on or after `start` (unix seconds),
-    /// including pending ones.
+    /// Accounts and transactions (pending included) since `start`, unix seconds.
     pub fn accounts(&self, start: i64) -> Result<AccountSet, BridgeError> {
         let url = format!(
             "{}/accounts?start-date={start}&pending=1",

@@ -36,9 +36,8 @@ pub fn detect(conn: &Connection) -> Result<usize> {
     let txns = db::all_txns(conn)?;
     let mut transfer: HashSet<usize> = HashSet::new();
 
-    // Pair opposite amounts across different accounts within the window. At
-    // least one side must be a credit/loan account or read like a payment,
-    // so a $50 purchase and an unrelated $50 refund do not pair.
+    // Pair opposite amounts across accounts within the window. One side must be
+    // credit/loan or read like a payment, so a $50 buy and $50 refund don't pair.
     let mut by_amount: HashMap<Cents, Vec<usize>> = HashMap::new();
     for (i, t) in txns.iter().enumerate() {
         if !t.pending && t.amount_cents > 0 {

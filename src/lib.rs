@@ -1,6 +1,5 @@
-//! Finance for Windows: balances, spending, and automatic categorization.
-//! The app window lives in the `finance` binary (src/main.rs) so the
-//! `finance-app` console command doesn't carry the UI.
+//! Finance for Windows. The UI lives in the `finance` binary so the
+//! `finance-app` console command stays small.
 
 pub mod backup;
 pub mod categorize;

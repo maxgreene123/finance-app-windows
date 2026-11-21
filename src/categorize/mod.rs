@@ -1,9 +1,5 @@
-//! Automatic categorization. Order, first match wins:
-//! 1. user-set category (never changed)
-//! 2. user rules, by priority
-//! 3. detected transfers → Transfers
-//! 4. built-in merchant rules (`defaults.rs`)
-//! 5. uncategorized
+//! Categorization, first match wins: manual choice, user rules by priority,
+//! transfers, built-in rules (`defaults.rs`), else uncategorized.
 
 mod defaults;
 
@@ -53,7 +49,7 @@ pub fn normalize_merchant(raw: &str) -> String {
     // Drop tokens that are mostly digits (store numbers, reference ids, phone numbers).
     s = s
         .split_whitespace()
-        .filter(|tok| tok.chars().filter(|c| c.is_ascii_digit()).count() < 3)
+        .filter(|tok| tok.chars().filter(char::is_ascii_digit).count() < 3)
         .collect::<Vec<_>>()
         .join(" ");
     s = possessive.replace_all(&s, "${1}S").into_owned();
@@ -77,7 +73,7 @@ pub fn contains_word(hay: &str, needle: &str) -> bool {
         if before_ok && after_ok {
             return true;
         }
-        start = i + needle.chars().next().map_or(1, |c| c.len_utf8());
+        start = i + needle.chars().next().map_or(1, char::len_utf8);
     }
     false
 }
@@ -202,8 +198,7 @@ impl Categorizer {
         let merchant = t
             .merchant_name
             .as_deref()
-            .map(normalize_merchant)
-            .unwrap_or_default();
+            .map_or_default(normalize_merchant);
         let name = normalize_merchant(&t.name);
         if let Some(r) = self.rules.iter().find(|r| r.matches(t, &merchant, &name)) {
             return (Some(r.rule.category_id), CategorySource::Rule);

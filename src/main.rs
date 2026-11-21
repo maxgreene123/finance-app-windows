@@ -1,6 +1,5 @@
-// finance.exe: the app. Release builds have no console window, so a
-// startup error is shown in a message box. `finance-app` is the console
-// command for terminals.
+// finance.exe. No console in release builds, so startup errors go to a
+// message box; `finance-app.exe` is the console command.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod gui;

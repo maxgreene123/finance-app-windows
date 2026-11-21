@@ -15,15 +15,14 @@ directories = "6.0.0"
 getrandom = "0.2"
 keyring = { version = "3", features = ["windows-native"] }
 regex = "1.13.2"
-# native-tls is SChannel on Windows: the system TLS stack and certificate store.
+# SChannel: system TLS and certificate store.
 reqwest = { version = "0.13.5", default-features = false, features = ["native-tls", "json", "blocking"] }
 rfd = "0.18.0"
 rusqlite = { version = "0.43.0", features = ["backup", "bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
-# Software renderer: a fraction of Skia's size, and plenty for this UI.
-# unstable-winit-030 reaches the HWND for the Mica backdrop; it is not
-# semver-stable, so Slint stays on 1.19.x.
+# Software renderer: a fraction of Skia's size. unstable-winit-030 (HWND for
+# Mica) isn't semver-stable, so Slint stays on 1.19.x.
 slint = { version = "~1.19.0", default-features = false, features = ["std", "compat-1-2", "accessibility", "backend-winit", "renderer-software", "unstable-winit-030"] }
 webbrowser = "1.2.7"
 windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Dwm", "Win32_UI_Controls"] }
@@ -52,8 +51,7 @@ icons = [
     "assets/icon/icon-256.png",
 ]
 
-# Puts the install folder (and finance-app.exe) on the user PATH; the
-# uninstaller takes it off again.
+# Adds the install folder to the user PATH; uninstall removes it.
 [package.metadata.packager.nsis]
 preinstall-section = """
 !include WinMessages.nsh
