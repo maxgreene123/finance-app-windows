@@ -1,0 +1,430 @@
+import { CheckBox, LineEdit } from "std-widgets.slint";
+import { Theme, Icon } from "theme.slint";
+import { AccountRow, SpendRow, TxnRow, RuleRow } from "types.slint";
+import { Body, Caption, ContentDialog, InfoBar, NavItem, PageTitle } from "controls.slint";
+import { DashboardPage } from "pages/dashboard.slint";
+import { AccountsPage } from "pages/accounts.slint";
+import { TransactionsPage } from "pages/transactions.slint";
+import { RulesPage } from "pages/rules.slint";
+import { SettingsPage } from "pages/settings.slint";
+import { WelcomePage } from "pages/welcome.slint";
+
+export { AccountRow, SpendRow, TxnRow, RuleRow }
+
+export component AppWindow inherits Window {
+    title: "Finance";
+    icon: @image-url("../assets/icon/icon-256.png");
+    preferred-width: 1240px;
+    preferred-height: 820px;
+    min-width: 960px;
+    min-height: 600px;
+    background: Theme.base;
+    default-font-family: Theme.font;
+    default-font-size: Theme.body;
+
+    // Title bar color, applied through DWM; theme-changed fires on light/dark switches.
+    out property <color> title-bar-color: Theme.base;
+    out property <bool> dark: Theme.dark;
+    callback theme-changed();
+    changed dark => { root.theme-changed(); }
+
+    // Pages: welcome, dash, accts, txns, rules, set.
+    in-out property <string> panel: "dash";
+    in-out property <string> message;
+    in property <bool> message-error;
+    in property <bool> busy;
+
+    // Navigation pane
+    in property <string> net-label: "$0";
+    in property <bool> net-negative;
+    in property <string> sync-label;
+    in property <bool> sync-warning;
+
+    // Dashboard
+    in property <string> month-label;
+    in property <[SpendRow]> spending;
+    in property <string> income;
+    in property <string> outflow;
+    in property <string> net;
+    in property <bool> cashflow-negative;
+    in property <[AccountRow]> dash-accounts;
+    in property <string> net-worth;
+    in property <[TxnRow]> recent;
+
+    // Accounts
+    in property <[AccountRow]> account-rows;
+
+    // Transactions
+    in property <[TxnRow]> txns;
+    in property <[string]> account-names;
+    in property <[string]> category-names;
+    in property <[string]> category-filter-names;
+    in-out property <int> account-filter;
+    in-out property <int> category-filter;
+    in-out property <string> search;
+    in property <string> txn-month-label;
+    in property <string> txn-footer;
+    in property <bool> learn-visible;
+    in property <string> learn-text;
+
+    // Rules
+    in property <[RuleRow]> rules;
+    in property <[string]> rule-category-names;
+    in-out property <string> rule-pattern;
+    in-out property <int> rule-category;
+    in-out property <string> category-name;
+    in-out property <int> category-pick;
+    in-out property <int> category-kind;
+
+    // Settings
+    in-out property <string> setup-token;
+    in property <bool> sfin-connected;
+    in-out property <int> interval-index: 2;
+    in property <string> data-dir;
+
+    // Dialogs: "", export, import, disconnect, reset.
+    in-out property <string> dialog;
+    in-out property <string> dialog-passphrase;
+    in-out property <string> dialog-error;
+    in-out property <bool> include-connection: true;
+    in property <string> import-pending;
+
+    callback navigated(string);
+    callback sync-now();
+    callback month-prev();
+    callback month-next();
+    callback link-bank();
+    callback relink(string);
+    callback toggle-hidden(string);
+    callback import-file(string);
+    callback txn-filters-changed();
+    callback txn-month-prev();
+    callback txn-month-next();
+    callback set-category(string, int);
+    callback learn-accept();
+    callback learn-dismiss();
+    callback add-rule();
+    callback delete-rule(int);
+    callback reapply-rules();
+    callback add-category();
+    callback rename-category();
+    callback save-settings();
+    callback export-csv();
+    callback open-data-folder();
+    callback reset-app();
+    callback connect-simplefin();
+    callback disconnect-simplefin();
+    callback open-bridge();
+    callback export-backup();
+    callback import-backup();
+    callback confirm-import();
+    callback cancel-import();
+
+    function go(p: string) {
+        root.panel = p;
+        root.navigated(p);
+    }
+
+    function open-dialog(d: string) {
+        root.dialog-passphrase = "";
+        root.dialog-error = "";
+        root.dialog = d;
+    }
+
+    function close-dialog() {
+        root.dialog-passphrase = "";
+        root.dialog-error = "";
+        root.dialog = "";
+    }
+
+    property <bool> welcome: root.panel == "welcome";
+    property <length> pane-width: 280px;
+
+    // Navigation pane.
+    if !root.welcome: VerticalLayout {
+        x: 0px;
+        width: root.pane-width;
+        height: root.height;
+        padding-left: 4px;
+        padding-right: 4px;
+        padding-bottom: 4px;
+        spacing: 4px;
+
+        VerticalLayout {
+            padding-left: 16px;
+            padding-top: 16px;
+            padding-bottom: 20px;
+            Caption { text: "Net worth"; }
+            Text {
+                text: root.net-label;
+                font-family: Theme.display-font;
+                font-size: Theme.title;
+                font-weight: 600;
+                color: root.net-negative ? Theme.critical : Theme.text;
+                overflow: elide;
+            }
+        }
+        NavItem {
+            icon: Icon.home;
+            text: "Dashboard";
+            selected: root.panel == "dash";
+            clicked => { root.go("dash"); }
+        }
+        NavItem {
+            icon: Icon.bank;
+            text: "Accounts";
+            selected: root.panel == "accts";
+            clicked => { root.go("accts"); }
+        }
+        NavItem {
+            icon: Icon.list;
+            text: "Transactions";
+            selected: root.panel == "txns";
+            clicked => { root.go("txns"); }
+        }
+        NavItem {
+            icon: Icon.tag;
+            text: "Rules";
+            selected: root.panel == "rules";
+            clicked => { root.go("rules"); }
+        }
+        Rectangle { vertical-stretch: 1; }
+        NavItem {
+            icon: Icon.sync;
+            text: root.busy ? "Syncing…" : "Sync now";
+            detail: root.sync-label;
+            detail-color: root.sync-warning ? Theme.caution : Theme.secondary;
+            enabled: !root.busy;
+            spinning: root.busy;
+            clicked => { root.sync-now(); }
+        }
+        NavItem {
+            icon: Icon.settings;
+            text: "Settings";
+            selected: root.panel == "set";
+            clicked => { root.go("set"); }
+        }
+    }
+
+    // Content layer: rounded top-left corner, stroke on the top and left.
+    if !root.welcome: Rectangle {
+        x: root.pane-width;
+        y: 0px;
+        width: root.width - root.pane-width + 2px;
+        height: root.height + 2px;
+        background: Theme.layer;
+        border-width: 1px;
+        border-color: Theme.layer-stroke;
+        border-top-left-radius: 8px;
+    }
+
+    VerticalLayout {
+        x: root.welcome ? 0px : root.pane-width;
+        width: root.width - self.x;
+        height: root.height;
+        padding-left: root.welcome ? 24px : 40px;
+        padding-right: root.welcome ? 24px : 28px;
+        padding-top: root.welcome ? 16px : 28px;
+        padding-bottom: 20px;
+        spacing: 16px;
+
+        if !root.welcome: PageTitle {
+            text: root.panel == "dash" ? "Dashboard" : root.panel == "accts" ? "Accounts" : root.panel == "txns" ? "Transactions" : root.panel == "rules" ? "Rules" : "Settings";
+            accessible-role: text;
+        }
+        if root.message != "": InfoBar {
+            severity: root.message-error ? "error" : "info";
+            message: root.message;
+            closed => { root.message = ""; }
+        }
+        Rectangle {
+            vertical-stretch: 1;
+            DashboardPage {
+                width: parent.width;
+                height: parent.height;
+                visible: root.panel == "dash";
+                month-label: root.month-label;
+                spending: root.spending;
+                income: root.income;
+                outflow: root.outflow;
+                net: root.net;
+                net-negative: root.cashflow-negative;
+                accounts: root.dash-accounts;
+                net-worth: root.net-worth;
+                net-worth-negative: root.net-negative;
+                recent: root.recent;
+                month-prev => { root.month-prev(); }
+                month-next => { root.month-next(); }
+                navigate(p) => { root.go(p); }
+            }
+            AccountsPage {
+                width: parent.width;
+                height: parent.height;
+                visible: root.panel == "accts";
+                rows: root.account-rows;
+                busy: root.busy;
+                link-bank => { root.link-bank(); }
+                import-file => { root.import-file(""); }
+                sync-now => { root.sync-now(); }
+                relink(id) => { root.relink(id); }
+                toggle-hidden(id) => { root.toggle-hidden(id); }
+                import-into(id) => { root.import-file(id); }
+            }
+            TransactionsPage {
+                width: parent.width;
+                height: parent.height;
+                visible: root.panel == "txns";
+                rows: root.txns;
+                account-names: root.account-names;
+                category-names: root.category-names;
+                category-filter-names: root.category-filter-names;
+                account-filter <=> root.account-filter;
+                category-filter <=> root.category-filter;
+                search <=> root.search;
+                month-label: root.txn-month-label;
+                footer: root.txn-footer;
+                learn-visible: root.learn-visible;
+                learn-text: root.learn-text;
+                filters-changed => { root.txn-filters-changed(); }
+                month-prev => { root.txn-month-prev(); }
+                month-next => { root.txn-month-next(); }
+                set-category(id, i) => { root.set-category(id, i); }
+                learn-accept => { root.learn-accept(); }
+                learn-dismiss => { root.learn-dismiss(); }
+            }
+            RulesPage {
+                width: parent.width;
+                height: parent.height;
+                visible: root.panel == "rules";
+                rules: root.rules;
+                category-names: root.rule-category-names;
+                pattern <=> root.rule-pattern;
+                rule-category <=> root.rule-category;
+                category-name <=> root.category-name;
+                category-pick <=> root.category-pick;
+                category-kind <=> root.category-kind;
+                add-rule => { root.add-rule(); }
+                delete-rule(id) => { root.delete-rule(id); }
+                reapply => { root.reapply-rules(); }
+                add-category => { root.add-category(); }
+                rename-category => { root.rename-category(); }
+            }
+            SettingsPage {
+                width: parent.width;
+                height: parent.height;
+                visible: root.panel == "set";
+                setup-token <=> root.setup-token;
+                connected: root.sfin-connected;
+                busy: root.busy;
+                interval-index <=> root.interval-index;
+                data-dir: root.data-dir;
+                connect => { root.connect-simplefin(); }
+                disconnect => { root.open-dialog("disconnect"); }
+                open-bridge => { root.open-bridge(); }
+                interval-changed => { root.save-settings(); }
+                export-csv => { root.export-csv(); }
+                open-data-folder => { root.open-data-folder(); }
+                export-backup => { root.open-dialog("export"); }
+                import-backup => { root.import-backup(); }
+                reset-app => { root.open-dialog("reset"); }
+            }
+            WelcomePage {
+                width: parent.width;
+                height: parent.height;
+                visible: root.welcome;
+                setup-token <=> root.setup-token;
+                busy: root.busy;
+                connect => { root.connect-simplefin(); }
+                open-bridge => { root.open-bridge(); }
+                import-backup => { root.import-backup(); }
+                skip => { root.go("dash"); }
+            }
+        }
+    }
+
+    if root.dialog == "export": ContentDialog {
+        width: root.width;
+        height: root.height;
+        title: "Export backup";
+        primary-text: "Export…";
+        error: root.dialog-error;
+        primary => { root.export-backup(); }
+        close => { root.close-dialog(); }
+        Body {
+            text: "Save one encrypted file with all accounts, transactions, categories, and rules. You need the passphrase to import it.";
+            wrap: word-wrap;
+        }
+        export-pass := LineEdit {
+            input-type: password;
+            placeholder-text: "Passphrase, at least 8 characters";
+            text <=> root.dialog-passphrase;
+            accepted => { root.export-backup(); }
+            init => { self.focus(); }
+        }
+        CheckBox {
+            text: "Include SimpleFIN connection";
+            checked <=> root.include-connection;
+        }
+        Caption {
+            text: "Keep the file and passphrase private: together they unlock your bank data.";
+            wrap: word-wrap;
+        }
+    }
+
+    if root.dialog == "import": ContentDialog {
+        width: root.width;
+        height: root.height;
+        title: "Import backup?";
+        primary-text: "Import";
+        primary-enabled: !root.busy;
+        error: root.dialog-error;
+        primary => { root.confirm-import(); }
+        close => { root.cancel-import(); }
+        Body {
+            text: "Importing " + root.import-pending + " replaces all data on this PC. Your current data is saved to the backups folder first.";
+            wrap: word-wrap;
+        }
+        LineEdit {
+            input-type: password;
+            placeholder-text: "Backup passphrase";
+            text <=> root.dialog-passphrase;
+            accepted => { root.confirm-import(); }
+            init => { self.focus(); }
+        }
+    }
+
+    if root.dialog == "disconnect": ContentDialog {
+        width: root.width;
+        height: root.height;
+        title: "Disconnect SimpleFIN?";
+        primary-text: "Disconnect";
+        primary => {
+            root.close-dialog();
+            root.disconnect-simplefin();
+        }
+        close => { root.close-dialog(); }
+        init => { self.focus(); }
+        Body {
+            text: "Finance removes the SimpleFIN access key from this PC. Your saved accounts and transactions stay. To reconnect, create a new setup token.";
+            wrap: word-wrap;
+        }
+    }
+
+    if root.dialog == "reset": ContentDialog {
+        width: root.width;
+        height: root.height;
+        title: "Delete all data?";
+        primary-text: "Delete all data";
+        primary-enabled: !root.busy;
+        primary => {
+            root.close-dialog();
+            root.reset-app();
+        }
+        close => { root.close-dialog(); }
+        init => { self.focus(); }
+        Body {
+            text: "Deletes all accounts, transactions, categories, rules, settings, and import backups on this PC, and removes the SimpleFIN connection. Your banks and your SimpleFIN Bridge account are not affected.";
+            wrap: word-wrap;
+        }
+    }
+}

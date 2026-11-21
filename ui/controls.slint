@@ -1,0 +1,432 @@
+import { Button, Spinner } from "std-widgets.slint";
+import { Theme, Icon } from "theme.slint";
+
+// Type ramp.
+export component Caption inherits Text {
+    font-size: Theme.caption;
+    color: Theme.secondary;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+export component Body inherits Text {
+    font-size: Theme.body;
+    color: Theme.text;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+export component BodyStrong inherits Body {
+    font-weight: 600;
+}
+
+export component Subtitle inherits Text {
+    font-family: Theme.display-font;
+    font-size: Theme.subtitle;
+    font-weight: 600;
+    color: Theme.text;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+export component PageTitle inherits Text {
+    font-family: Theme.display-font;
+    font-size: Theme.title;
+    font-weight: 600;
+    color: Theme.text;
+    vertical-alignment: center;
+    overflow: elide;
+}
+
+export component Glyph inherits Text {
+    font-family: Theme.icon-font;
+    font-size: 16px;
+    color: Theme.text;
+    horizontal-alignment: center;
+    vertical-alignment: center;
+    accessible-role: none;
+}
+
+// Rounded card on the content layer. Children are stacked vertically.
+export component Card inherits Rectangle {
+    in property <length> pad: 16px;
+    in property <length> spacing: 8px;
+    border-radius: 8px;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.card-stroke;
+    VerticalLayout {
+        padding: root.pad;
+        spacing: root.spacing;
+        @children
+    }
+}
+
+// Transparent button (command bar style): optional icon, optional label.
+export component SubtleButton {
+    in property <string> icon;
+    in property <string> text;
+    in property <string> tooltip;
+    in property <bool> enabled: true;
+    in property <color> color: Theme.text;
+    callback clicked;
+
+    accessible-role: button;
+    accessible-label: root.text != "" ? root.text : root.tooltip;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { root.clicked(); }
+    forward-focus: focus;
+    min-height: 32px;
+    max-height: 32px;
+    min-width: 32px;
+    horizontal-stretch: 0;
+
+    Rectangle {
+        border-radius: 4px;
+        background: !root.enabled ? transparent : touch.pressed ? Theme.subtle-pressed : touch.has-hover ? Theme.subtle-hover : transparent;
+        border-width: focus.has-focus ? 2px : 0px;
+        border-color: Theme.text;
+    }
+
+    HorizontalLayout {
+        padding-left: root.text == "" ? 8px : 11px;
+        padding-right: root.text == "" ? 8px : 11px;
+        spacing: 8px;
+        alignment: center;
+        if root.icon != "": Glyph {
+            text: root.icon;
+            color: root.enabled ? root.color : Theme.disabled;
+        }
+        if root.text != "": Body {
+            text: root.text;
+            color: root.enabled ? root.color : Theme.disabled;
+        }
+    }
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+// NavigationView item: icon, label, optional second line, accent pill when selected.
+export component NavItem {
+    in property <string> icon;
+    in property <string> text;
+    in property <string> detail;
+    in property <color> detail-color: Theme.secondary;
+    in property <bool> selected;
+    in property <bool> enabled: true;
+    in property <bool> spinning;
+    callback clicked;
+
+    accessible-role: tab;
+    accessible-label: root.text;
+    accessible-description: root.detail;
+    accessible-enabled: root.enabled;
+    accessible-item-selected: root.selected;
+    accessible-action-default => { root.clicked(); }
+    forward-focus: focus;
+    height: root.detail == "" ? 36px : 48px;
+
+    Rectangle {
+        border-radius: 4px;
+        background: touch.pressed ? Theme.subtle-pressed : (touch.has-hover || root.selected) ? Theme.subtle-hover : transparent;
+        border-width: focus.has-focus ? 2px : 0px;
+        border-color: Theme.text;
+    }
+
+    Rectangle {
+        x: 0px;
+        y: (parent.height - self.height) / 2;
+        width: 3px;
+        height: root.selected ? 16px : 0px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+        animate height { duration: 150ms; easing: ease-out; }
+    }
+
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 12px;
+        spacing: 14px;
+        Glyph {
+            text: root.icon;
+            width: 20px;
+            color: root.enabled ? Theme.text : Theme.disabled;
+        }
+        VerticalLayout {
+            alignment: center;
+            Body {
+                text: root.text;
+                color: root.enabled ? Theme.text : Theme.disabled;
+            }
+            if root.detail != "": Caption {
+                text: root.detail;
+                color: root.detail-color;
+            }
+        }
+        if root.spinning: Spinner {
+            width: 16px;
+            indeterminate: true;
+        }
+    }
+
+    focus := FocusScope {
+        enabled: root.enabled;
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+
+    touch := TouchArea {
+        enabled: root.enabled;
+        clicked => { root.clicked(); }
+    }
+}
+
+// InfoBar: severity "info", "success", "caution", or "error". Children are
+// action buttons shown before the close button.
+export component InfoBar inherits Rectangle {
+    in property <string> severity: "info";
+    in property <string> message;
+    in property <bool> closable: true;
+    callback closed;
+
+    accessible-role: text;
+    accessible-label: root.message;
+    border-radius: 4px;
+    border-width: 1px;
+    border-color: Theme.card-stroke;
+    background: root.severity == "error" ? Theme.critical-bg : root.severity == "success" ? Theme.success-bg : root.severity == "caution" ? Theme.caution-bg : Theme.info-bg;
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 8px;
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 12px;
+        Glyph {
+            text: root.severity == "error" ? Icon.error : root.severity == "success" ? Icon.success : root.severity == "caution" ? Icon.warning : Icon.info;
+            color: root.severity == "error" ? Theme.critical : root.severity == "success" ? Theme.success : root.severity == "caution" ? Theme.caution : Theme.accent;
+            width: 16px;
+        }
+        Body {
+            text: root.message;
+            wrap: word-wrap;
+            horizontal-stretch: 1;
+            min-height: 32px;
+        }
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                spacing: 8px;
+                @children
+                if root.closable: SubtleButton {
+                    icon: Icon.close;
+                    tooltip: "Close";
+                    clicked => { root.closed(); }
+                }
+            }
+        }
+    }
+}
+
+// Windows 11 settings card: icon, header, description, and controls on the right.
+export component SettingsCard inherits Rectangle {
+    in property <string> icon;
+    in property <string> header;
+    in property <string> description;
+
+    border-radius: 6px;
+    background: Theme.card;
+    border-width: 1px;
+    border-color: Theme.card-stroke;
+    min-height: 68px;
+
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 16px;
+        padding-top: 12px;
+        padding-bottom: 12px;
+        spacing: 16px;
+        Glyph {
+            text: root.icon;
+            font-size: 20px;
+            width: 24px;
+        }
+        VerticalLayout {
+            alignment: center;
+            horizontal-stretch: 1;
+            Body { text: root.header; }
+            if root.description != "": Caption {
+                text: root.description;
+                wrap: word-wrap;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            HorizontalLayout {
+                spacing: 8px;
+                alignment: end;
+                @children
+            }
+        }
+    }
+}
+
+// "‹ November 2026 ›"
+export component MonthNav {
+    in property <string> label;
+    callback prev();
+    callback next();
+
+    HorizontalLayout {
+        spacing: 2px;
+        horizontal-stretch: 0;
+        SubtleButton {
+            icon: Icon.back;
+            tooltip: "Previous month";
+            clicked => { root.prev(); }
+        }
+        BodyStrong {
+            text: root.label;
+            min-width: 128px;
+            horizontal-alignment: center;
+        }
+        SubtleButton {
+            icon: Icon.forward;
+            tooltip: "Next month";
+            clicked => { root.next(); }
+        }
+    }
+}
+
+// Category spending row: name, accent bar, amount.
+export component SpendBar {
+    in property <string> category;
+    in property <string> amount;
+    in property <float> fraction;
+
+    min-height: 30px;
+    HorizontalLayout {
+        spacing: 12px;
+        Body {
+            text: root.category;
+            width: 140px;
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+            Rectangle {
+                y: (parent.height - self.height) / 2;
+                height: 4px;
+                border-radius: 2px;
+                background: Theme.track;
+                Rectangle {
+                    x: 0px;
+                    width: max(4px, parent.width * clamp(root.fraction, 0, 1));
+                    border-radius: 2px;
+                    background: Theme.accent;
+                }
+            }
+        }
+        Body {
+            text: root.amount;
+            width: 96px;
+            horizontal-alignment: right;
+        }
+    }
+}
+
+// Modal ContentDialog over a smoke layer. Children are the dialog body.
+export component ContentDialog inherits Rectangle {
+    in property <string> title;
+    in property <string> primary-text;
+    in property <string> close-text: "Cancel";
+    in property <bool> primary-enabled: true;
+    in property <string> error;
+    callback primary();
+    callback close();
+
+    background: Theme.smoke;
+    forward-focus: scope;
+    // Swallow clicks so the page behind can't be used.
+    TouchArea { }
+
+    scope := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.close();
+                return accept;
+            }
+            return reject;
+        }
+
+        panel := Rectangle {
+            x: (root.width - self.width) / 2;
+            y: (root.height - self.height) / 2;
+            width: min(448px, root.width - 48px);
+            height: content.preferred-height;
+            border-radius: 8px;
+            background: Theme.dark ? #2b2b2b : #ffffff;
+            border-width: 1px;
+            border-color: Theme.dark ? #3d3d3d : #d9d9d9;
+            drop-shadow-blur: 32px;
+            drop-shadow-offset-y: 8px;
+            drop-shadow-color: #00000050;
+
+            content := VerticalLayout {
+                VerticalLayout {
+                    padding: 24px;
+                    spacing: 12px;
+                    Subtitle {
+                        text: root.title;
+                        accessible-role: text;
+                    }
+                    @children
+                    if root.error != "": Caption {
+                        text: root.error;
+                        color: Theme.critical;
+                        wrap: word-wrap;
+                    }
+                }
+                Rectangle {
+                    background: Theme.base;
+                    border-bottom-left-radius: 8px;
+                    border-bottom-right-radius: 8px;
+                    HorizontalLayout {
+                        padding: 24px;
+                        spacing: 8px;
+                        Button {
+                            text: root.primary-text;
+                            primary: true;
+                            enabled: root.primary-enabled;
+                            horizontal-stretch: 1;
+                            clicked => { root.primary(); }
+                        }
+                        Button {
+                            text: root.close-text;
+                            horizontal-stretch: 1;
+                            clicked => { root.close(); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

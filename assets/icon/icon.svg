@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <!-- Body: deep-to-bright green, lit from the top. -->
+    <linearGradient id="body" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#4be38a"/>
+      <stop offset="0.55" stop-color="#1fb85a"/>
+      <stop offset="1" stop-color="#0b7a3b"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.5" cy="0.32" r="0.62">
+      <stop offset="0" stop-color="#b8ffd2" stop-opacity="0.55"/>
+      <stop offset="1" stop-color="#b8ffd2" stop-opacity="0"/>
+    </radialGradient>
+    <!-- Glass lens: frosted white with a brighter rim at the top. -->
+    <linearGradient id="lens" x1="0" y1="0" x2="0.3" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.42"/>
+      <stop offset="0.5" stop-color="#ffffff" stop-opacity="0.14"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.22"/>
+    </linearGradient>
+    <linearGradient id="rim" x1="0.2" y1="0" x2="0.8" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.95"/>
+      <stop offset="0.45" stop-color="#ffffff" stop-opacity="0.15"/>
+      <stop offset="0.8" stop-color="#ffffff" stop-opacity="0.05"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0.6"/>
+    </linearGradient>
+    <linearGradient id="sheen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff" stop-opacity="0.7"/>
+      <stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="glyph" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#e6fff0"/>
+    </linearGradient>
+    <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%">
+      <feDropShadow dx="0" dy="18" stdDeviation="22" flood-color="#00381a" flood-opacity="0.38"/>
+    </filter>
+    <filter id="glyphShadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feDropShadow dx="0" dy="10" stdDeviation="14" flood-color="#045229" flood-opacity="0.45"/>
+    </filter>
+    <filter id="soft" x="-10%" y="-10%" width="120%" height="120%">
+      <feGaussianBlur stdDeviation="6"/>
+    </filter>
+    <clipPath id="squircle">
+      <rect x="100" y="100" width="824" height="824" rx="186" ry="186"/>
+    </clipPath>
+  </defs>
+
+  <!-- macOS icon grid: 824px body centered on a 1024px canvas. -->
+  <g filter="url(#shadow)">
+    <rect x="100" y="100" width="824" height="824" rx="186" ry="186" fill="url(#body)"/>
+  </g>
+  <g clip-path="url(#squircle)">
+    <rect x="100" y="100" width="824" height="824" fill="url(#glow)"/>
+    <!-- Top specular band, like light caught on curved glass. -->
+    <path d="M100 100 H924 V330 C760 380 264 380 100 330 Z" fill="url(#sheen)" opacity="0.28"/>
+  </g>
+  <!-- Body edge highlight. -->
+  <rect x="103" y="103" width="818" height="818" rx="183" ry="183" fill="none" stroke="#ffffff" stroke-opacity="0.35" stroke-width="4"/>
+
+  <!-- Glass lens behind the glyph. -->
+  <circle cx="512" cy="520" r="276" fill="url(#lens)"/>
+  <circle cx="512" cy="520" r="274" fill="none" stroke="url(#rim)" stroke-width="7"/>
+  <ellipse cx="455" cy="352" rx="150" ry="52" fill="#ffffff" opacity="0.35" filter="url(#soft)"/>
+
+  <!-- Dollar sign. -->
+  <g filter="url(#glyphShadow)" fill="url(#glyph)">
+    <text x="512" y="672" text-anchor="middle" font-family="SF Pro Rounded, SF Pro Display, Helvetica Neue, Arial" font-weight="700" font-size="430">$</text>
+  </g>
+</svg>

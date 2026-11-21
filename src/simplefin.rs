@@ -1,0 +1,290 @@
+//! SimpleFIN Bridge client (https://www.simplefin.org/protocol.html).
+//!
+//! Setup: the user creates a setup token on bridge.simplefin.org. Claiming it
+//! (one POST) returns an access URL with embedded credentials; that URL is the
+//! only secret and lives in Windows Credential Manager. `GET {access}/accounts` returns
+//! balances and transactions for every bank connected on the Bridge.
+
+use std::time::Duration;
+
+use anyhow::{Context, Result, bail};
+use base64::Engine;
+use reqwest::Url;
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::model::{Cents, parse_money};
+use crate::secrets;
+
+/// The Bridge hard-caps requests at 90 days and recommends 45 or fewer.
+pub const MAX_WINDOW_DAYS: i64 = 45;
+pub const BRIDGE_URL: &str = "https://bridge.simplefin.org/";
+
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct Org {
+    pub id: Option<String>,
+    pub name: Option<String>,
+    pub domain: Option<String>,
+}
+
+impl Org {
+    pub fn display_name(&self) -> String {
+        self.name
+            .clone()
+            .or_else(|| self.domain.clone())
+            .unwrap_or_else(|| "Bank".to_string())
+    }
+
+    pub fn key(&self) -> String {
+        self.id
+            .clone()
+            .or_else(|| self.domain.clone())
+            .unwrap_or_else(|| self.display_name())
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct STxn {
+    pub id: String,
+    #[serde(default)]
+    pub posted: i64,
+    pub amount: Value,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub payee: Option<String>,
+    #[serde(default)]
+    pub memo: Option<String>,
+    #[serde(default)]
+    pub pending: bool,
+    #[serde(default)]
+    pub transacted_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SAccount {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub org: Org,
+    pub currency: Option<String>,
+    pub balance: Value,
+    #[serde(rename = "available-balance")]
+    pub available_balance: Option<Value>,
+    #[serde(rename = "balance-date")]
+    pub balance_date: Option<i64>,
+    #[serde(default)]
+    pub transactions: Vec<STxn>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct AccountSet {
+    #[serde(default)]
+    pub errors: Vec<Value>,
+    /// Newer Bridge versions send structured errors here.
+    #[serde(default)]
+    pub errlist: Vec<Value>,
+    #[serde(default)]
+    pub accounts: Vec<SAccount>,
+}
+
+impl AccountSet {
+    /// Human-readable error messages; the Bridge asks apps to show all of them.
+    pub fn messages(&self) -> Vec<String> {
+        let text = |v: &Value| match v {
+            Value::String(s) => s.clone(),
+            Value::Object(o) => o
+                .get("msg")
+                .or_else(|| o.get("message"))
+                .and_then(Value::as_str)
+                .map(str::to_string)
+                .unwrap_or_else(|| v.to_string()),
+            other => other.to_string(),
+        };
+        let mut out: Vec<String> = self.errlist.iter().map(text).collect();
+        for e in self.errors.iter().map(text) {
+            if !out.contains(&e) {
+                out.push(e);
+            }
+        }
+        out
+    }
+}
+
+/// Amounts arrive as decimal strings ("-33.29"); accept numbers too.
+pub fn amount_cents(v: &Value) -> Option<Cents> {
+    match v {
+        Value::String(s) => parse_money(s),
+        Value::Number(n) => parse_money(&n.to_string()),
+        _ => None,
+    }
+}
+
+#[derive(Debug)]
+pub enum BridgeError {
+    /// 403: access revoked or the token was disabled. Needs a new setup token.
+    Revoked,
+    /// 402: SimpleFIN subscription lapsed.
+    PaymentRequired,
+    Other(String),
+}
+
+impl std::fmt::Display for BridgeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            BridgeError::Revoked => write!(
+                f,
+                "SimpleFIN access was revoked. Create a new setup token and paste it in Settings."
+            ),
+            BridgeError::PaymentRequired => {
+                write!(
+                    f,
+                    "SimpleFIN subscription needs payment at bridge.simplefin.org."
+                )
+            }
+            BridgeError::Other(m) => write!(f, "{m}"),
+        }
+    }
+}
+
+impl std::error::Error for BridgeError {}
+
+fn http() -> reqwest::blocking::Client {
+    reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(120))
+        .user_agent("finance-desktop")
+        .build()
+        .expect("HTTP client")
+}
+
+/// Exchanges a one-time setup token for the permanent access URL.
+pub fn claim(setup_token: &str) -> Result<String> {
+    let cleaned: String = setup_token.split_whitespace().collect();
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(&cleaned)
+        .or_else(|_| base64::engine::general_purpose::URL_SAFE.decode(&cleaned))
+        .context("that doesn't look like a SimpleFIN setup token")?;
+    let claim_url = String::from_utf8(decoded).context("setup token is not valid text")?;
+    let url = Url::parse(claim_url.trim()).context("setup token does not contain a URL")?;
+    if url.scheme() != "https" {
+        bail!("refusing a non-HTTPS claim URL");
+    }
+    let resp = http()
+        .post(url)
+        .header(reqwest::header::CONTENT_LENGTH, "0")
+        .send()
+        .context("contacting SimpleFIN Bridge")?;
+    match resp.status().as_u16() {
+        200..=299 => {}
+        403 => bail!("this setup token was already used or is invalid; create a new one"),
+        code => bail!("SimpleFIN Bridge returned HTTP {code} while claiming the token"),
+    }
+    let access = resp.text()?.trim().to_string();
+    Bridge::from_access_url(&access).context("SimpleFIN returned an unexpected access URL")?;
+    Ok(access)
+}
+
+pub struct Bridge {
+    base: Url,
+    user: String,
+    pass: String,
+}
+
+impl Bridge {
+    pub fn from_access_url(access: &str) -> Result<Self> {
+        let mut url = Url::parse(access.trim()).context("invalid SimpleFIN access URL")?;
+        if url.scheme() != "https" {
+            bail!("SimpleFIN access URL must use HTTPS");
+        }
+        let user = url.username().to_string();
+        let pass = url.password().unwrap_or_default().to_string();
+        if user.is_empty() {
+            bail!("SimpleFIN access URL has no credentials");
+        }
+        let _ = url.set_username("");
+        let _ = url.set_password(None);
+        Ok(Self {
+            base: url,
+            user,
+            pass,
+        })
+    }
+
+    /// From `SIMPLEFIN_ACCESS_URL`, else Credential Manager. `None` if not connected.
+    pub fn from_settings() -> Result<Option<Self>> {
+        let access = match std::env::var("SIMPLEFIN_ACCESS_URL") {
+            Ok(v) => Some(v),
+            Err(_) => secrets::get(secrets::SIMPLEFIN_ACCESS_URL)?,
+        };
+        access
+            .filter(|a| !a.trim().is_empty())
+            .map(|a| Self::from_access_url(&a))
+            .transpose()
+    }
+
+    /// Like `from_settings`, but an error when not connected.
+    pub fn connected() -> Result<Self> {
+        Self::from_settings()?
+            .context("SimpleFIN is not connected: paste a setup token in Settings")
+    }
+
+    /// Accounts and transactions posted on or after `start` (unix seconds),
+    /// including pending ones.
+    pub fn accounts(&self, start: i64) -> Result<AccountSet, BridgeError> {
+        let url = format!(
+            "{}/accounts?start-date={start}&pending=1",
+            self.base.as_str().trim_end_matches('/')
+        );
+        let resp = http()
+            .get(url)
+            .basic_auth(&self.user, Some(&self.pass))
+            .send()
+            .map_err(|e| BridgeError::Other(format!("network error: {e}")))?;
+        match resp.status().as_u16() {
+            200..=299 => resp
+                .json()
+                .map_err(|e| BridgeError::Other(format!("bad response from SimpleFIN: {e}"))),
+            403 => Err(BridgeError::Revoked),
+            402 => Err(BridgeError::PaymentRequired),
+            code => Err(BridgeError::Other(format!(
+                "SimpleFIN Bridge returned HTTP {code}"
+            ))),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_access_url_credentials() {
+        let b = Bridge::from_access_url("https://user123:secret456@bridge.simplefin.org/simplefin")
+            .unwrap();
+        assert_eq!(b.user, "user123");
+        assert_eq!(b.pass, "secret456");
+        assert_eq!(b.base.as_str(), "https://bridge.simplefin.org/simplefin");
+        assert!(Bridge::from_access_url("http://u:p@example.com/x").is_err());
+        assert!(Bridge::from_access_url("https://example.com/x").is_err());
+    }
+
+    #[test]
+    fn rejects_garbage_setup_token() {
+        assert!(claim("not base64 !!!").is_err());
+        // Valid base64 of an http:// URL is refused before any request.
+        let token = base64::engine::general_purpose::STANDARD.encode("http://example.com/claim");
+        assert!(claim(&token).unwrap_err().to_string().contains("non-HTTPS"));
+    }
+
+    #[test]
+    fn parses_account_set_and_errors() {
+        let set: AccountSet =
+            serde_json::from_str(include_str!("../tests/fixtures/simplefin_1.json")).unwrap();
+        assert_eq!(set.accounts.len(), 3);
+        assert_eq!(amount_cents(&set.accounts[0].balance), Some(421033));
+        assert_eq!(
+            set.messages(),
+            vec!["Connection to Discover may need attention".to_string()]
+        );
+    }
+}

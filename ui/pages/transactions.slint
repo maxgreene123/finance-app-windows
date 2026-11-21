@@ -1,0 +1,205 @@
+import { Button, ComboBox, LineEdit, ListView } from "std-widgets.slint";
+import { Theme, Icon } from "../theme.slint";
+import { TxnRow } from "../types.slint";
+import { Body, Caption, InfoBar, MonthNav } from "../controls.slint";
+
+component TxnLine {
+    in property <TxnRow> line;
+    in property <[string]> category-names;
+    callback set-category(string, int);
+
+    // ListView reuses rows; picking a category breaks the binding, so
+    // resync the combo whenever the row changes.
+    changed line => {
+        combo.current-index = root.line.category-index;
+    }
+
+    height: 44px;
+    Rectangle {
+        background: touch.has-hover ? Theme.subtle-hover : transparent;
+    }
+    touch := TouchArea { }
+    Rectangle {
+        y: parent.height - 1px;
+        height: 1px;
+        background: Theme.divider;
+    }
+    HorizontalLayout {
+        padding-left: 16px;
+        padding-right: 24px;
+        spacing: 12px;
+        Body {
+            text: root.line.date;
+            width: 72px;
+            color: Theme.secondary;
+        }
+        Body {
+            text: root.line.name;
+            horizontal-stretch: 1;
+            color: root.line.pending ? Theme.secondary : Theme.text;
+        }
+        if root.line.pending: Caption {
+            text: "Pending";
+            color: Theme.caution;
+        }
+        Body {
+            text: root.line.account;
+            width: 170px;
+            color: Theme.secondary;
+        }
+        HorizontalLayout {
+            width: 200px;
+            spacing: 6px;
+            Rectangle {
+                width: 6px;
+                Rectangle {
+                    y: (parent.height - 6px) / 2;
+                    height: 6px;
+                    border-radius: 3px;
+                    background: root.line.category-index == 0 ? Theme.caution : transparent;
+                }
+            }
+            VerticalLayout {
+                alignment: center;
+                combo := ComboBox {
+                    model: root.category-names;
+                    current-index: root.line.category-index;
+                    accessible-label: "Category for " + root.line.name;
+                    selected => { root.set-category(root.line.id, self.current-index); }
+                }
+            }
+        }
+        Body {
+            text: root.line.amount;
+            width: 100px;
+            horizontal-alignment: right;
+            color: root.line.transfer ? Theme.secondary : root.line.inflow ? Theme.success : Theme.text;
+        }
+    }
+}
+
+export component TransactionsPage {
+    in property <[TxnRow]> rows;
+    in property <[string]> account-names;
+    in property <[string]> category-names;
+    in property <[string]> category-filter-names;
+    in-out property <int> account-filter: 0;
+    in-out property <int> category-filter: 0;
+    in-out property <string> search;
+    in property <string> month-label;
+    in property <string> footer;
+    in property <bool> learn-visible;
+    in property <string> learn-text;
+    callback filters-changed();
+    callback month-prev();
+    callback month-next();
+    callback set-category(string, int);
+    callback learn-accept();
+    callback learn-dismiss();
+
+    VerticalLayout {
+        spacing: 12px;
+        HorizontalLayout {
+            spacing: 8px;
+            LineEdit {
+                placeholder-text: "Search all dates";
+                text <=> root.search;
+                min-width: 160px;
+                horizontal-stretch: 1;
+                edited => { root.filters-changed(); }
+            }
+            ComboBox {
+                width: 200px;
+                model: root.account-names;
+                current-index <=> root.account-filter;
+                accessible-label: "Account";
+                selected => { root.filters-changed(); }
+            }
+            ComboBox {
+                width: 180px;
+                model: root.category-filter-names;
+                current-index <=> root.category-filter;
+                accessible-label: "Category";
+                selected => { root.filters-changed(); }
+            }
+            MonthNav {
+                label: root.month-label;
+                prev => { root.month-prev(); }
+                next => { root.month-next(); }
+            }
+        }
+
+        if root.learn-visible: InfoBar {
+            severity: "info";
+            message: root.learn-text;
+            closable: false;
+            Button {
+                text: "Create rule";
+                primary: true;
+                clicked => { root.learn-accept(); }
+            }
+            Button {
+                text: "Just this one";
+                clicked => { root.learn-dismiss(); }
+            }
+        }
+
+        Rectangle {
+            vertical-stretch: 1;
+            border-radius: 8px;
+            background: Theme.card;
+            border-width: 1px;
+            border-color: Theme.card-stroke;
+            VerticalLayout {
+                padding: 1px;
+                HorizontalLayout {
+                    height: 36px;
+                    padding-left: 16px;
+                    padding-right: 24px;
+                    spacing: 12px;
+                    Caption {
+                        text: "Date";
+                        width: 72px;
+                    }
+                    Caption {
+                        text: "Description";
+                        horizontal-stretch: 1;
+                    }
+                    Caption {
+                        text: "Account";
+                        width: 170px;
+                    }
+                    Caption {
+                        text: "Category";
+                        width: 200px;
+                    }
+                    Caption {
+                        text: "Amount";
+                        width: 100px;
+                        horizontal-alignment: right;
+                    }
+                }
+                Rectangle {
+                    height: 1px;
+                    background: Theme.divider;
+                }
+                if root.rows.length == 0: HorizontalLayout {
+                    padding: 16px;
+                    Caption { text: "No transactions match."; }
+                }
+                ListView {
+                    vertical-stretch: 1;
+                    for row in root.rows: TxnLine {
+                        line: row;
+                        category-names: root.category-names;
+                        set-category(id, i) => { root.set-category(id, i); }
+                    }
+                }
+            }
+        }
+        Caption {
+            text: root.footer;
+            wrap: word-wrap;
+        }
+    }
+}

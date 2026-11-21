@@ -1,0 +1,79 @@
+{
+ "errlist": [
+  {
+   "code": "con.auth",
+   "msg": "Connection to Discover may need attention"
+  }
+ ],
+ "errors": [
+  "Connection to Discover may need attention"
+ ],
+ "accounts": [
+  {
+   "id": "ACT-wf",
+   "name": "Everyday Checking",
+   "currency": "USD",
+   "balance": "4210.33",
+   "available-balance": "4100.00",
+   "balance-date": 1794916800,
+   "org": {
+    "domain": "wellsfargo.com",
+    "name": "Wells Fargo",
+    "id": "wf"
+   },
+   "transactions": [
+    {
+     "id": "TRN-1",
+     "posted": 1794657600,
+     "amount": "2500.00",
+     "description": "ACME CORP PAYROLL"
+    },
+    {
+     "id": "TRN-2",
+     "posted": 1794744000,
+     "amount": "-842.10",
+     "description": "AMEX EPAYMENT ACH PMT"
+    }
+   ]
+  },
+  {
+   "id": "ACT-amex",
+   "name": "Blue Cash Preferred",
+   "currency": "USD",
+   "balance": "-842.10",
+   "balance-date": 1794916800,
+   "org": {
+    "domain": "americanexpress.com",
+    "name": "American Express",
+    "id": "amex"
+   },
+   "transactions": [
+    {
+     "id": "P-1",
+     "posted": 0,
+     "transacted_at": 1794744000,
+     "amount": "-54.21",
+     "description": "TRADER JOE S #552",
+     "pending": true
+    },
+    {
+     "id": "TRN-3",
+     "posted": 1794830400,
+     "amount": "842.10",
+     "description": "ONLINE PAYMENT - THANK YOU"
+    }
+   ]
+  },
+  {
+   "id": "ACT-disc",
+   "name": "Discover it Card",
+   "currency": "USD",
+   "balance": "-120.50",
+   "org": {
+    "name": "Discover",
+    "domain": "discover.com"
+   },
+   "transactions": []
+  }
+ ]
+}

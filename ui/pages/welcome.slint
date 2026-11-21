@@ -1,0 +1,99 @@
+import { Button, LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme, Icon } from "../theme.slint";
+import { Body, BodyStrong, Caption, Card, PageTitle, SubtleButton } from "../controls.slint";
+
+// First run: connect SimpleFIN, or bring data over from another PC.
+export component WelcomePage {
+    in-out property <string> setup-token;
+    in property <bool> busy;
+    callback connect();
+    callback open-bridge();
+    callback import-backup();
+    callback skip();
+
+    ScrollView {
+        HorizontalLayout {
+            alignment: center;
+            VerticalLayout {
+                width: min(560px, root.width - 32px);
+                alignment: center;
+                spacing: 12px;
+                padding-top: 24px;
+                padding-bottom: 24px;
+
+                Image {
+                    source: @image-url("../../assets/icon/icon-256.png");
+                    width: 64px;
+                    height: 64px;
+                    accessible-role: none;
+                }
+                PageTitle { text: "Welcome to Finance"; }
+                Body {
+                    text: "Finance shows your balances and spending and sorts transactions into categories. To begin, connect your banks through SimpleFIN Bridge.";
+                    color: Theme.secondary;
+                    wrap: word-wrap;
+                }
+
+                Card {
+                    spacing: 10px;
+                    BodyStrong { text: "Connect your banks"; }
+                    Caption {
+                        text: "1. Open SimpleFIN Bridge, sign in, and add your banks.\n2. Create an app connection and copy the setup token.\n3. Paste it below and select Connect.";
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        SubtleButton {
+                            icon: Icon.open-new;
+                            text: "Open SimpleFIN Bridge";
+                            color: Theme.accent;
+                            clicked => { root.open-bridge(); }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        LineEdit {
+                            input-type: password;
+                            placeholder-text: "Paste your setup token";
+                            text <=> root.setup-token;
+                            horizontal-stretch: 1;
+                            accepted => { root.connect(); }
+                        }
+                        Button {
+                            text: "Connect";
+                            primary: true;
+                            enabled: !root.busy;
+                            clicked => { root.connect(); }
+                        }
+                    }
+                }
+
+                Card {
+                    spacing: 10px;
+                    BodyStrong { text: "Move from another PC"; }
+                    Caption {
+                        text: "On your other computer, open Settings and export a backup. Then import that .finbak file here.";
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        Button {
+                            text: "Import backup";
+                            enabled: !root.busy;
+                            clicked => { root.import-backup(); }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                }
+
+                HorizontalLayout {
+                    SubtleButton {
+                        text: "Skip for now";
+                        color: Theme.accent;
+                        clicked => { root.skip(); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                }
+            }
+        }
+    }
+}

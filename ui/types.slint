@@ -1,0 +1,36 @@
+export struct AccountRow {
+    id: string,
+    item-id: string,
+    is-header: bool,
+    label: string,
+    detail: string,
+    balance: string,
+    negative: bool,
+    hidden: bool,
+    status: string,
+}
+
+export struct SpendRow {
+    category: string,
+    amount: string,
+    fraction: float,
+}
+
+export struct TxnRow {
+    id: string,
+    date: string,
+    name: string,
+    account: string,
+    category: string,
+    category-index: int,
+    amount: string,
+    inflow: bool,
+    pending: bool,
+    transfer: bool,
+}
+
+export struct RuleRow {
+    id: int,
+    description: string,
+    category: string,
+}

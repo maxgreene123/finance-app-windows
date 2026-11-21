@@ -1,0 +1,153 @@
+import { Button, ComboBox, LineEdit, ListView } from "std-widgets.slint";
+import { Theme, Icon } from "../theme.slint";
+import { RuleRow } from "../types.slint";
+import { Body, BodyStrong, Caption, Card, Glyph, SubtleButton } from "../controls.slint";
+
+export component RulesPage {
+    in property <[RuleRow]> rules;
+    in property <[string]> category-names;
+    in-out property <string> pattern;
+    in-out property <int> rule-category: 0;
+    in-out property <string> category-name;
+    in-out property <int> category-pick: 0;
+    in-out property <int> category-kind: 0;
+    callback add-rule();
+    callback delete-rule(int);
+    callback reapply();
+    callback add-category();
+    callback rename-category();
+
+    VerticalLayout {
+        spacing: 8px;
+        BodyStrong { text: "Add a rule"; }
+        Card {
+            HorizontalLayout {
+                spacing: 8px;
+                LineEdit {
+                    placeholder-text: "Description contains, e.g. TRADER JOE";
+                    text <=> root.pattern;
+                    horizontal-stretch: 1;
+                    accepted => { root.add-rule(); }
+                }
+                Glyph {
+                    text: Icon.forward;
+                    color: Theme.secondary;
+                    width: 20px;
+                }
+                ComboBox {
+                    width: 200px;
+                    model: root.category-names;
+                    current-index <=> root.rule-category;
+                    accessible-label: "Category";
+                }
+                Button {
+                    text: "Add rule";
+                    primary: true;
+                    width: 110px;
+                    clicked => { root.add-rule(); }
+                }
+            }
+        }
+
+        BodyStrong {
+            text: "Categories";
+            height: 36px;
+            vertical-alignment: bottom;
+        }
+        Card {
+            HorizontalLayout {
+                spacing: 8px;
+                LineEdit {
+                    placeholder-text: "Category name";
+                    text <=> root.category-name;
+                    horizontal-stretch: 1;
+                }
+                ComboBox {
+                    width: 130px;
+                    model: ["Expense", "Income", "Transfer"];
+                    current-index <=> root.category-kind;
+                    accessible-label: "Category type";
+                }
+                Button {
+                    text: "Add";
+                    width: 110px;
+                    clicked => { root.add-category(); }
+                }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Caption {
+                    text: "Or give an existing category the name above";
+                    horizontal-stretch: 1;
+                }
+                ComboBox {
+                    width: 200px;
+                    model: root.category-names;
+                    current-index <=> root.category-pick;
+                    accessible-label: "Category to rename";
+                }
+                Button {
+                    text: "Rename";
+                    width: 110px;
+                    clicked => { root.rename-category(); }
+                }
+            }
+        }
+
+        HorizontalLayout {
+            padding-top: 12px;
+            spacing: 12px;
+            BodyStrong { text: "Rules (" + root.rules.length + ")"; }
+            Caption {
+                text: "Your rules run before the built-in merchant rules.";
+                horizontal-stretch: 1;
+            }
+            SubtleButton {
+                icon: Icon.sync;
+                text: "Re-apply all";
+                clicked => { root.reapply(); }
+            }
+        }
+        if root.rules.length == 0: Caption {
+            text: "No rules yet. Change a category in Transactions and choose Create rule to add one.";
+            wrap: word-wrap;
+        }
+        ListView {
+            vertical-stretch: 1;
+            min-height: 120px;
+            for r in root.rules: VerticalLayout {
+                padding-bottom: 4px;
+                padding-right: 14px;
+                Rectangle {
+                    height: 48px;
+                    border-radius: 6px;
+                    background: Theme.card;
+                    border-width: 1px;
+                    border-color: Theme.card-stroke;
+                    HorizontalLayout {
+                        padding-left: 16px;
+                        padding-right: 8px;
+                        spacing: 12px;
+                        Body {
+                            text: r.description;
+                            horizontal-stretch: 1;
+                        }
+                        Body {
+                            text: r.category;
+                            width: 200px;
+                            color: Theme.secondary;
+                        }
+                        VerticalLayout {
+                            alignment: center;
+                            SubtleButton {
+                                icon: Icon.delete;
+                                tooltip: "Delete rule";
+                                clicked => { root.delete-rule(r.id); }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

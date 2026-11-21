@@ -1,0 +1,130 @@
+import { Button, ComboBox, LineEdit, ScrollView } from "std-widgets.slint";
+import { Theme, Icon } from "../theme.slint";
+import { BodyStrong, SettingsCard } from "../controls.slint";
+
+component Section inherits BodyStrong {
+    height: 44px;
+    vertical-alignment: bottom;
+}
+
+export component SettingsPage {
+    in-out property <string> setup-token;
+    in property <bool> connected;
+    in property <bool> busy;
+    in-out property <int> interval-index: 2;
+    in property <string> data-dir;
+    callback connect();
+    callback disconnect();
+    callback open-bridge();
+    callback interval-changed();
+    callback export-csv();
+    callback open-data-folder();
+    callback export-backup();
+    callback import-backup();
+    callback reset-app();
+
+    ScrollView {
+        VerticalLayout {
+            spacing: 4px;
+            alignment: start;
+            padding-right: 12px;
+            padding-bottom: 12px;
+
+            BodyStrong {
+                text: "SimpleFIN Bridge";
+                height: 28px;
+                vertical-alignment: top;
+            }
+            SettingsCard {
+                icon: Icon.link;
+                header: root.connected ? "Connected" : "Not connected";
+                description: "Add or fix banks on the SimpleFIN Bridge website. They appear here on the next sync.";
+                Button {
+                    text: "Open SimpleFIN Bridge";
+                    clicked => { root.open-bridge(); }
+                }
+                if root.connected: Button {
+                    text: "Disconnect";
+                    enabled: !root.busy;
+                    clicked => { root.disconnect(); }
+                }
+            }
+            SettingsCard {
+                icon: Icon.key;
+                header: "Setup token";
+                description: "Used once. The access key it returns is kept in Windows Credential Manager.";
+                LineEdit {
+                    width: 240px;
+                    input-type: password;
+                    placeholder-text: root.connected ? "Paste a new token to replace" : "Paste your setup token";
+                    text <=> root.setup-token;
+                    accepted => { root.connect(); }
+                }
+                Button {
+                    text: "Connect";
+                    primary: true;
+                    enabled: !root.busy;
+                    clicked => { root.connect(); }
+                }
+            }
+
+            Section { text: "Sync"; }
+            SettingsCard {
+                icon: Icon.sync;
+                header: "Automatic sync";
+                description: "How often Finance checks your banks while it's open.";
+                ComboBox {
+                    width: 180px;
+                    model: ["Off", "Every hour", "Every 6 hours", "Every 12 hours", "Every 24 hours"];
+                    current-index <=> root.interval-index;
+                    accessible-label: "Automatic sync";
+                    selected => { root.interval-changed(); }
+                }
+            }
+
+            Section { text: "Data"; }
+            SettingsCard {
+                icon: Icon.folder;
+                header: "Data folder";
+                description: root.data-dir;
+                Button {
+                    text: "Open folder";
+                    clicked => { root.open-data-folder(); }
+                }
+            }
+            SettingsCard {
+                icon: Icon.download;
+                header: "Export transactions";
+                description: "Save every transaction as a CSV file.";
+                Button {
+                    text: "Export CSV";
+                    clicked => { root.export-csv(); }
+                }
+            }
+            SettingsCard {
+                icon: Icon.save;
+                header: "Backup";
+                description: "One encrypted file with all your data and your SimpleFIN connection. Use it to move to another PC.";
+                Button {
+                    text: "Export";
+                    clicked => { root.export-backup(); }
+                }
+                Button {
+                    text: "Import";
+                    enabled: !root.busy;
+                    clicked => { root.import-backup(); }
+                }
+            }
+            SettingsCard {
+                icon: Icon.reset;
+                header: "Reset Finance";
+                description: "Delete all data on this PC and remove the SimpleFIN connection. Your banks are not affected.";
+                Button {
+                    text: "Reset";
+                    enabled: !root.busy;
+                    clicked => { root.reset-app(); }
+                }
+            }
+        }
+    }
+}
