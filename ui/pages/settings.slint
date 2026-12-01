@@ -20,6 +20,7 @@ export component SettingsPage {
     in property <bool> cloud-syncing;
     callback connect-nextcloud();
     callback cloud-sync-now();
+    callback change-cloud-folder();
     callback stop-cloud-sync();
     callback connect();
     callback disconnect();
@@ -108,6 +109,10 @@ export component SettingsPage {
                     text: root.cloud-syncing ? "Syncing…" : "Sync now";
                     enabled: !root.cloud-syncing;
                     clicked => { root.cloud-sync-now(); }
+                }
+                Button {
+                    text: "Change folder…";
+                    clicked => { root.change-cloud-folder(); }
                 }
                 Button {
                     text: "Stop syncing";

@@ -142,6 +142,8 @@ pub fn run(conn: Connection, db_path: PathBuf, data_dir: PathBuf) -> Result<()> 
         on_nextcloud_sign_in() => app.nextcloud_sign_in(),
         on_nextcloud_cancel() => app.nextcloud_cancel(),
         on_cloud_sync_now() => app.cloud_sync(),
+        on_change_cloud_folder() => app.open_cloud_folder(),
+        on_save_cloud_folder() => app.set_cloud_folder(),
         on_stop_cloud_sync() => app.stop_cloud_sync(),
         on_learn_accept() => app.learn_accept(),
         on_learn_dismiss() => app.learn_dismiss(),
@@ -1007,6 +1009,51 @@ impl App {
                     show_error(&ui, e.context("could not save the Nextcloud sign-in"));
                 }
             }
+            st.show_cloud(&ui);
+        }
+        self.cloud_sync();
+    }
+
+    fn open_cloud_folder(&self) {
+        let ui = self.ui();
+        let Some(account) = &self.st.borrow().cloud.nextcloud else {
+            return;
+        };
+        ui.set_nc_folder(s(&account.folder));
+        ui.set_dialog_error(s(""));
+        ui.set_dialog(s("cloud-folder"));
+    }
+
+    /// Moves sync to another folder in the same account. The merge state stays:
+    /// it holds values with their times, which merge with whatever the new
+    /// folder has the same way they would in the old one.
+    fn set_cloud_folder(&self) {
+        let ui = self.ui();
+        let folder = nextcloud::folder_path(&ui.get_nc_folder());
+        {
+            let mut st = self.st.borrow_mut();
+            let st = &mut *st;
+            let Some(account) = st.cloud.nextcloud.as_mut() else {
+                return close_dialog(&ui);
+            };
+            if account.folder == folder {
+                return close_dialog(&ui);
+            }
+            let old = std::mem::replace(&mut account.folder, folder.clone());
+            let last_sync = st.cloud.last_sync.take();
+            if let Err(e) = st.cloud.save(&st.data_dir) {
+                if let Some(account) = st.cloud.nextcloud.as_mut() {
+                    account.folder = old;
+                }
+                st.cloud.last_sync = last_sync;
+                return ui.set_dialog_error(s(format!("could not save the folder: {e:#}")));
+            }
+            st.cloud_error = None;
+            close_dialog(&ui);
+            show_info(
+                &ui,
+                format!("Categories and rules now sync through the {folder} folder."),
+            );
             st.show_cloud(&ui);
         }
         self.cloud_sync();

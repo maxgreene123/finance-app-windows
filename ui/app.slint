@@ -139,7 +139,7 @@ export component AppWindow inherits Window {
     in-out property <string> nc-folder: "Finance";
     in property <bool> nc-waiting;
 
-    // Dialogs: "", export, import, disconnect, reset, category, nextcloud.
+    // Dialogs: "", export, import, disconnect, reset, category, nextcloud, cloud-folder.
     in-out property <string> dialog;
     in-out property <string> dialog-passphrase;
     in-out property <string> dialog-error;
@@ -166,6 +166,8 @@ export component AppWindow inherits Window {
     callback nextcloud-sign-in();
     callback nextcloud-cancel();
     callback cloud-sync-now();
+    callback change-cloud-folder();
+    callback save-cloud-folder();
     callback stop-cloud-sync();
     callback learn-accept();
     callback learn-dismiss();
@@ -389,6 +391,7 @@ export component AppWindow inherits Window {
                 cloud-syncing: root.cloud-syncing;
                 connect-nextcloud => { root.connect-nextcloud(); }
                 cloud-sync-now => { root.cloud-sync-now(); }
+                change-cloud-folder => { root.change-cloud-folder(); }
                 stop-cloud-sync => { root.stop-cloud-sync(); }
                 connect => { root.connect-simplefin(); }
                 disconnect => { root.open-dialog("disconnect"); }
@@ -517,6 +520,26 @@ export component AppWindow inherits Window {
         }
         Body {
             text: root.nc-waiting ? "Waiting for you to grant access in the browser…" : "Finance opens Nextcloud in your browser so you can sign in. Use the same server and folder on your other devices. The folder is created if needed.";
+            wrap: word-wrap;
+        }
+    }
+
+    if root.dialog == "cloud-folder": ContentDialog {
+        width: root.width;
+        height: root.height;
+        title: "Change sync folder";
+        primary-text: "Save";
+        error: root.dialog-error;
+        primary => { root.save-cloud-folder(); }
+        close => { root.close-dialog(); }
+        LineEdit {
+            placeholder-text: "Folder (Finance)";
+            text <=> root.nc-folder;
+            accepted => { root.save-cloud-folder(); }
+            init => { self.focus(); }
+        }
+        Body {
+            text: "A path in your Nextcloud files, such as Finance or Apps/Finance. Finance creates it if needed and syncs there right away. Use the same folder on your other devices.";
             wrap: word-wrap;
         }
     }
