@@ -7,7 +7,7 @@ use rusqlite::Connection;
 
 use crate::model::format_money;
 use crate::simplefin::Bridge;
-use crate::{backup, db, import, sync};
+use crate::{backup, cloud_sync, db, import, sync};
 
 /// Opens the app: (database, database path, data folder).
 pub type OpenApp = fn(Connection, PathBuf, PathBuf) -> Result<()>;
@@ -65,6 +65,7 @@ pub fn run(open_app: OpenApp) -> Result<()> {
             let mut conn = db::open(&db_path)?;
             let (summary, safety) =
                 backup::import(&mut conn, &data_dir, Path::new(file), &passphrase()?)?;
+            cloud_sync::adopt_database(&conn, &mut cloud_sync::Config::load(&data_dir), &data_dir)?;
             println!(
                 "imported {}; previous data saved to {}",
                 summary.describe(),

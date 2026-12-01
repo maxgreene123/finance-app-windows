@@ -1,17 +1,59 @@
 import { Button, ComboBox, LineEdit, ListView } from "std-widgets.slint";
 import { Theme, Icon } from "../theme.slint";
 import { TxnRow } from "../types.slint";
-import { Body, Caption, InfoBar, MonthNav } from "../controls.slint";
+import { Body, Caption, Glyph, InfoBar, MonthNav } from "../controls.slint";
+
+// Shows a transaction's category; opens the category picker.
+component CategoryButton {
+    in property <string> text;
+    in property <string> label;
+    callback clicked;
+
+    accessible-role: button;
+    accessible-label: root.label;
+    accessible-value: root.text;
+    accessible-action-default => { root.clicked(); }
+    forward-focus: focus;
+    height: 32px;
+
+    Rectangle {
+        border-radius: 4px;
+        background: touch.pressed ? Theme.subtle-pressed : touch.has-hover ? Theme.subtle-hover : transparent;
+        border-width: focus.has-focus ? 2px : 1px;
+        border-color: focus.has-focus ? Theme.text : Theme.divider;
+    }
+    HorizontalLayout {
+        padding-left: 11px;
+        padding-right: 8px;
+        spacing: 8px;
+        Body {
+            text: root.text;
+            horizontal-stretch: 1;
+        }
+        Glyph {
+            text: Icon.chevron-down;
+            font-size: 12px;
+            width: 16px;
+            color: Theme.secondary;
+        }
+    }
+    focus := FocusScope {
+        key-pressed(event) => {
+            if (event.text == Key.Return || event.text == " ") {
+                root.clicked();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    touch := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
 
 component TxnLine {
     in property <TxnRow> line;
-    in property <[string]> category-names;
-    callback set-category(string, int);
-
-    // ListView reuses rows and a pick breaks the binding: resync on row change.
-    changed line => {
-        combo.current-index = root.line.category-index;
-    }
+    callback pick-category(string);
 
     height: 44px;
     Rectangle {
@@ -60,11 +102,10 @@ component TxnLine {
             }
             VerticalLayout {
                 alignment: center;
-                combo := ComboBox {
-                    model: root.category-names;
-                    current-index: root.line.category-index;
-                    accessible-label: "Category for " + root.line.name;
-                    selected => { root.set-category(root.line.id, self.current-index); }
+                CategoryButton {
+                    text: root.line.category;
+                    label: "Category for " + root.line.name;
+                    clicked => { root.pick-category(root.line.id); }
                 }
             }
         }
@@ -80,7 +121,6 @@ component TxnLine {
 export component TransactionsPage {
     in property <[TxnRow]> rows;
     in property <[string]> account-names;
-    in property <[string]> category-names;
     in property <[string]> category-filter-names;
     in-out property <int> account-filter: 0;
     in-out property <int> category-filter: 0;
@@ -92,7 +132,7 @@ export component TransactionsPage {
     callback filters-changed();
     callback month-prev();
     callback month-next();
-    callback set-category(string, int);
+    callback pick-category(string);
     callback learn-accept();
     callback learn-dismiss();
 
@@ -190,8 +230,7 @@ export component TransactionsPage {
                     vertical-stretch: 1;
                     for row in root.rows: TxnLine {
                         line: row;
-                        category-names: root.category-names;
-                        set-category(id, i) => { root.set-category(id, i); }
+                        pick-category(id) => { root.pick-category(id); }
                     }
                 }
             }

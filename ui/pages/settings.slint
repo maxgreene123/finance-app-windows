@@ -13,6 +13,14 @@ export component SettingsPage {
     in property <bool> busy;
     in-out property <int> interval-index: 2;
     in property <string> data-dir;
+    in property <bool> cloud-on;
+    in property <string> cloud-account;
+    in property <string> cloud-status;
+    in property <bool> cloud-error;
+    in property <bool> cloud-syncing;
+    callback connect-nextcloud();
+    callback cloud-sync-now();
+    callback stop-cloud-sync();
     callback connect();
     callback disconnect();
     callback open-bridge();
@@ -68,7 +76,7 @@ export component SettingsPage {
                 }
             }
 
-            Section { text: "Sync"; }
+            Section { text: "Bank sync"; }
             SettingsCard {
                 icon: Icon.sync;
                 header: "Automatic sync";
@@ -79,6 +87,31 @@ export component SettingsPage {
                     current-index <=> root.interval-index;
                     accessible-label: "Automatic sync";
                     selected => { root.interval-changed(); }
+                }
+            }
+
+            Section { text: "Sync between devices"; }
+            if !root.cloud-on: SettingsCard {
+                icon: Icon.cloud;
+                header: "Nextcloud";
+                description: "Custom categories, rules, and categories you pick by hand sync with Finance on your other PCs, Mac, and iPhone through a Nextcloud folder. Each device still gets bank data from SimpleFIN itself.";
+                Button {
+                    text: "Connect Nextcloud…";
+                    clicked => { root.connect-nextcloud(); }
+                }
+            }
+            if root.cloud-on: SettingsCard {
+                icon: root.cloud-error ? Icon.warning : Icon.cloud;
+                header: root.cloud-account;
+                description: root.cloud-status;
+                Button {
+                    text: root.cloud-syncing ? "Syncing…" : "Sync now";
+                    enabled: !root.cloud-syncing;
+                    clicked => { root.cloud-sync-now(); }
+                }
+                Button {
+                    text: "Stop syncing";
+                    clicked => { root.stop-cloud-sync(); }
                 }
             }
 

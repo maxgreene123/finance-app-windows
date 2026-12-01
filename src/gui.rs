@@ -3,20 +3,25 @@ slint::include_modules!();
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Display;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::process::Command;
 use std::rc::Rc;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+use std::task::{Poll, Waker};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, Utc};
 use rusqlite::Connection;
 use slint::winit_030::{WinitWindowAccessor, winit};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use windows_sys::Win32::Foundation::HWND;
 
+use finance::cloud_sync::{self, SyncFile};
 use finance::model::*;
+use finance::nextcloud::{self, Nextcloud, NextcloudAccount};
 use finance::simplefin::{self, Bridge};
 use finance::{backup, categorize, db, import, secrets, sync};
 
@@ -36,7 +41,22 @@ struct State {
     /// Rule offered after a manual pick: (pattern, category id).
     learn: Option<(String, i64)>,
     pending_import: Option<PathBuf>,
+    /// Transaction the category picker is open for.
+    picker_txn: Option<String>,
+    /// Category sync through Nextcloud.
+    cloud: cloud_sync::Config,
+    cloud_busy: bool,
+    /// Something changed during a category sync: sync again after it.
+    cloud_again: bool,
+    cloud_error: Option<String>,
+    /// Set to stop a Nextcloud sign-in that waits in the browser.
+    login_cancel: Option<Arc<AtomicBool>>,
+    /// Minutes since launch, for the periodic category sync.
+    ticks: u32,
 }
+
+/// Minutes between category syncs while the app is open.
+const CLOUD_SYNC_MINUTES: u32 = 5;
 
 /// Handle cloned into every UI callback.
 #[derive(Clone)]
@@ -45,6 +65,8 @@ struct App {
     st: Rc<RefCell<State>>,
     busy: Arc<AtomicBool>,
     db_path: Rc<PathBuf>,
+    /// Waits a moment after an edit, so a run of edits syncs once.
+    cloud_timer: Rc<slint::Timer>,
 }
 
 /// `bind!(ui, app, on_x(args) => body, ...)`: one `app` clone per callback.
@@ -64,6 +86,7 @@ pub fn run(conn: Connection, db_path: PathBuf, data_dir: PathBuf) -> Result<()> 
         ui: ui.as_weak(),
         st: Rc::new(RefCell::new(State {
             conn,
+            cloud: cloud_sync::Config::load(&data_dir),
             data_dir,
             month: this_month,
             txn_month: this_month,
@@ -72,9 +95,16 @@ pub fn run(conn: Connection, db_path: PathBuf, data_dir: PathBuf) -> Result<()> 
             txn_model,
             learn: None,
             pending_import: None,
+            picker_txn: None,
+            cloud_busy: false,
+            cloud_again: false,
+            cloud_error: None,
+            login_cancel: None,
+            ticks: 0,
         })),
         busy: Arc::new(AtomicBool::new(false)),
         db_path: Rc::new(db_path),
+        cloud_timer: Rc::new(slint::Timer::default()),
     };
     // Start panel (dash, accts, txns, rules, set), for screenshots.
     if let Ok(p) = std::env::var("FINANCE_START_PANEL") {
@@ -103,7 +133,16 @@ pub fn run(conn: Connection, db_path: PathBuf, data_dir: PathBuf) -> Result<()> 
         on_open_bridge() => app.open_bridge("Opened SimpleFIN Bridge in your browser."),
         on_toggle_hidden(id) => app.toggle_hidden(&id),
         on_import_file(target) => app.import_file(&target),
-        on_set_category(id, index) => app.set_category(&id, index),
+        on_pick_category(id) => app.open_picker(&id),
+        on_picker_query_changed() => app.refresh_picker(),
+        on_picker_choose(index) => app.picker_choose(index),
+        on_picker_accept() => app.picker_accept(),
+        on_picker_create() => app.picker_create(),
+        on_connect_nextcloud() => app.open_nextcloud(),
+        on_nextcloud_sign_in() => app.nextcloud_sign_in(),
+        on_nextcloud_cancel() => app.nextcloud_cancel(),
+        on_cloud_sync_now() => app.cloud_sync(),
+        on_stop_cloud_sync() => app.stop_cloud_sync(),
         on_learn_accept() => app.learn_accept(),
         on_learn_dismiss() => app.learn_dismiss(),
         on_add_rule() => app.add_rule(),
@@ -138,6 +177,7 @@ pub fn run(conn: Connection, db_path: PathBuf, data_dir: PathBuf) -> Result<()> 
     }
 
     ui.show()?;
+    app.cloud_sync();
     // The winit window only exists once the event loop runs.
     let weak = ui.as_weak();
     slint::spawn_local(async move {
@@ -267,13 +307,21 @@ impl App {
 
     fn tick(&self) {
         let ui = self.ui();
-        let due = {
-            let st = self.st.borrow();
+        let (due, cloud_due) = {
+            let mut st = self.st.borrow_mut();
             let _ = st.refresh_bar(&ui);
-            sync_due(&st.conn, ui.get_interval_index())
+            st.show_cloud(&ui);
+            st.ticks += 1;
+            (
+                sync_due(&st.conn, ui.get_interval_index()),
+                st.ticks.is_multiple_of(CLOUD_SYNC_MINUTES),
+            )
         };
+        // A bank sync runs a category sync when it finishes.
         if due && !self.syncing() {
             self.start_sync();
+        } else if cloud_due {
+            self.cloud_sync();
         }
     }
 
@@ -289,17 +337,17 @@ impl App {
         }
         ui.set_busy(true);
         show_info(&ui, label);
-        let weak = self.ui.clone();
-        let busy = self.busy.clone();
         let db_path = self.db_path.to_path_buf();
-        std::thread::spawn(move || {
-            let result = db::open(&db_path).and_then(|conn| job(&conn));
-            busy.store(false, Ordering::SeqCst);
-            let _ = weak.upgrade_in_event_loop(move |ui| {
-                ui.set_busy(false);
-                report(&ui, result);
-                ui.invoke_navigated(ui.get_panel());
-            });
+        let app = self.clone();
+        let _ = slint::spawn_local(async move {
+            let result = background(move || db::open(&db_path).and_then(|conn| job(&conn))).await;
+            app.busy.store(false, Ordering::SeqCst);
+            let ui = app.ui();
+            ui.set_busy(false);
+            report(&ui, result);
+            ui.invoke_navigated(ui.get_panel());
+            // Category choices from other devices can be for transactions that just arrived.
+            app.cloud_sync();
         });
     }
 
@@ -357,14 +405,7 @@ impl App {
             }),
         );
         st.refresh_all(&ui);
-    }
-
-    fn set_category(&self, txn_id: &str, index: i32) {
-        let ui = self.ui();
-        let mut st = self.st.borrow_mut();
-        if let Err(e) = st.set_category(&ui, txn_id, index) {
-            show_error(&ui, e);
-        }
+        self.schedule_cloud_sync();
     }
 
     fn learn_accept(&self) {
@@ -380,6 +421,7 @@ impl App {
         }
         ui.set_learn_visible(false);
         st.refresh_all(&ui);
+        self.schedule_cloud_sync();
     }
 
     fn learn_dismiss(&self) {
@@ -406,6 +448,7 @@ impl App {
             Err(e) => show_error(&ui, e),
         }
         st.refresh_all(&ui);
+        self.schedule_cloud_sync();
     }
 
     fn delete_rule(&self, id: i64) {
@@ -417,6 +460,7 @@ impl App {
             result.map(|n| format!("Rule deleted · {n} transactions updated.")),
         );
         st.refresh_all(&ui);
+        self.schedule_cloud_sync();
     }
 
     fn reapply_rules(&self) {
@@ -450,6 +494,7 @@ impl App {
             Err(e) => show_error(&ui, e),
         }
         st.refresh_all(&ui);
+        self.schedule_cloud_sync();
     }
 
     fn rename_category(&self) {
@@ -471,6 +516,7 @@ impl App {
             Err(e) => show_error(&ui, e),
         }
         st.refresh_all(&ui);
+        self.schedule_cloud_sync();
     }
 
     fn save_settings(&self) {
@@ -604,6 +650,10 @@ impl App {
             let data_dir = st.data_dir.clone();
             match backup::import(&mut st.conn, &data_dir, &path, &pass) {
                 Ok((summary, safety)) => {
+                    let st = &mut *st;
+                    if let Err(e) = cloud_sync::adopt_database(&st.conn, &mut st.cloud, &data_dir) {
+                        st.cloud_error = Some(format!("{e:#}"));
+                    }
                     st.pending_import = None;
                     ui.set_import_pending(s(""));
                     close_dialog(&ui);
@@ -629,6 +679,7 @@ impl App {
             ui.set_sfin_connected(v.is_some());
         }
         ui.invoke_navigated(ui.get_panel());
+        self.schedule_cloud_sync();
     }
 
     fn reset_app(&self) {
@@ -638,6 +689,9 @@ impl App {
             return;
         }
         let mut st = self.st.borrow_mut();
+        // Stop syncing first, so the other devices' categories don't come back.
+        self.cloud_timer.stop();
+        st.stop_cloud_sync();
         let result = (|| -> Result<()> {
             // Close the database before deleting it.
             st.conn = db::open_in_memory()?;
@@ -651,6 +705,7 @@ impl App {
         st.txn_month = this_month;
         st.learn = None;
         st.pending_import = None;
+        st.picker_txn = None;
         ui.set_setup_token(s(""));
         ui.set_import_pending(s(""));
         ui.set_search(s(""));
@@ -694,6 +749,280 @@ impl App {
             result.map(|n| format!("Exported {n} transactions to {}.", path.display())),
         );
     }
+
+    // Category picker
+
+    fn open_picker(&self, txn_id: &str) {
+        let ui = self.ui();
+        let mut st = self.st.borrow_mut();
+        let txn = match db::txn(&st.conn, txn_id) {
+            Ok(Some(t)) => t,
+            Ok(None) => return,
+            Err(e) => return show_error(&ui, e),
+        };
+        st.picker_txn = Some(txn.id.clone());
+        ui.set_picker_title(s(format!(
+            "Category for {}",
+            categorize::display_name(&txn)
+        )));
+        ui.set_picker_query(s(""));
+        st.refresh_picker(&ui);
+        ui.set_dialog(s("category"));
+    }
+
+    fn refresh_picker(&self) {
+        self.st.borrow().refresh_picker(&self.ui());
+    }
+
+    /// `index`: 0 is Uncategorized, else the category's place in the list plus one.
+    fn picker_choose(&self, index: i32) {
+        let ui = self.ui();
+        {
+            let mut st = self.st.borrow_mut();
+            let Some(txn_id) = st.picker_txn.take() else {
+                return;
+            };
+            close_dialog(&ui);
+            if let Err(e) = st.set_category(&ui, &txn_id, index) {
+                show_error(&ui, e);
+            }
+        }
+        self.schedule_cloud_sync();
+    }
+
+    /// Enter in the search box: the first match, else a new category.
+    fn picker_accept(&self) {
+        let ui = self.ui();
+        match ui.get_picker_rows().iter().find(|r| !r.header) {
+            Some(row) => self.picker_choose(row.index),
+            None if ui.get_picker_can_create() => self.picker_create(),
+            None => {}
+        }
+    }
+
+    /// Adds a spending category named like the search, and picks it.
+    fn picker_create(&self) {
+        let ui = self.ui();
+        let name = ui.get_picker_query().trim().to_string();
+        if name.is_empty() {
+            return;
+        }
+        let index = {
+            let mut st = self.st.borrow_mut();
+            if let Err(e) = db::add_category(&st.conn, &name, CategoryKind::Expense) {
+                close_dialog(&ui);
+                st.picker_txn = None;
+                return show_error(&ui, e);
+            }
+            st.refresh_all(&ui);
+            st.categories
+                .iter()
+                .position(|c| c.name == name)
+                .map_or(0, |p| p as i32 + 1)
+        };
+        self.picker_choose(index);
+    }
+
+    // Sync between devices
+
+    /// Syncs a moment after an edit, so a run of edits syncs once.
+    fn schedule_cloud_sync(&self) {
+        let app = self.clone();
+        self.cloud_timer.start(
+            slint::TimerMode::SingleShot,
+            std::time::Duration::from_secs(2),
+            move || app.cloud_sync(),
+        );
+    }
+
+    /// Shares category edits with the other devices: reads their files, merges
+    /// on the UI thread, then uploads this PC's file. Does nothing when sync is off.
+    fn cloud_sync(&self) {
+        let ui = self.ui();
+        let (client, device) = {
+            let mut st = self.st.borrow_mut();
+            let Some(account) = st.cloud.nextcloud.clone() else {
+                return;
+            };
+            if st.cloud_busy {
+                st.cloud_again = true;
+                return;
+            }
+            match nextcloud_client(account) {
+                Ok(client) => {
+                    st.cloud_busy = true;
+                    st.show_cloud(&ui);
+                    (client, st.cloud.device.clone())
+                }
+                Err(e) => {
+                    st.cloud_error = Some(format!("{e:#}"));
+                    return st.show_cloud(&ui);
+                }
+            }
+        };
+        let app = self.clone();
+        let _ = slint::spawn_local(async move {
+            let reader = client.clone();
+            let result = match background(move || reader.read(&device)).await {
+                Ok(remote) => match app.merge_cloud(&remote) {
+                    Ok(file) => background(move || client.write(&file)).await,
+                    Err(e) => Err(e),
+                },
+                Err(e) => Err(e),
+            };
+            app.finish_cloud_sync(result);
+        });
+    }
+
+    /// On the UI thread, so no edit lands between reading and applying.
+    fn merge_cloud(&self, remote: &[SyncFile]) -> Result<SyncFile> {
+        let ui = self.ui();
+        let mut st = self.st.borrow_mut();
+        let st = &mut *st;
+        if st.cloud.nextcloud.is_none() {
+            bail!("sync was stopped");
+        }
+        let (file, changed) = cloud_sync::sync_with(&st.conn, &mut st.cloud, remote)?;
+        st.cloud.save(&st.data_dir)?;
+        if changed {
+            st.refresh_all(&ui);
+        }
+        Ok(file)
+    }
+
+    fn finish_cloud_sync(&self, result: Result<()>) {
+        let ui = self.ui();
+        let again = {
+            let mut st = self.st.borrow_mut();
+            let st = &mut *st;
+            st.cloud_busy = false;
+            if st.cloud.nextcloud.is_none() {
+                st.cloud_error = None;
+            } else {
+                st.cloud_error = result
+                    .and_then(|()| {
+                        st.cloud.last_sync = Some(Utc::now().to_rfc3339());
+                        st.cloud.save(&st.data_dir)
+                    })
+                    .err()
+                    .map(|e| format!("{e:#}"));
+            }
+            st.show_cloud(&ui);
+            std::mem::take(&mut st.cloud_again)
+        };
+        if again {
+            self.cloud_sync();
+        }
+    }
+
+    fn open_nextcloud(&self) {
+        let ui = self.ui();
+        ui.set_nc_server(s(""));
+        ui.set_nc_folder(s("Finance"));
+        ui.set_nc_waiting(false);
+        ui.set_dialog_error(s(""));
+        ui.set_dialog(s("nextcloud"));
+    }
+
+    /// Opens Nextcloud's sign-in page in the browser and waits for approval.
+    fn nextcloud_sign_in(&self) {
+        let ui = self.ui();
+        if ui.get_nc_waiting() {
+            return;
+        }
+        let server = match nextcloud::server_url(&ui.get_nc_server()) {
+            Ok(url) => url,
+            Err(e) => return ui.set_dialog_error(s(format!("{e:#}"))),
+        };
+        let folder = ui.get_nc_folder().to_string();
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.st.borrow_mut().login_cancel = Some(cancel.clone());
+        ui.set_dialog_error(s(""));
+        ui.set_nc_waiting(true);
+        let app = self.clone();
+        let _ = slint::spawn_local(async move {
+            let waiting = cancel.clone();
+            let result = async move {
+                let flow = background(move || nextcloud::start_login(&server)).await?;
+                if waiting.load(Ordering::SeqCst) {
+                    return Ok(None);
+                }
+                webbrowser::open(&flow.login).context("could not open the browser")?;
+                background(move || nextcloud::finish_login(&flow, &folder, &waiting)).await
+            }
+            .await;
+            if cancel.load(Ordering::SeqCst) {
+                // Approved after Cancel: don't leave the app password behind.
+                if let Ok(Some((account, password))) = result
+                    && let Ok(server) = Nextcloud::new(account, password)
+                {
+                    std::thread::spawn(move || server.revoke());
+                }
+                return;
+            }
+            app.st.borrow_mut().login_cancel = None;
+            let ui = app.ui();
+            ui.set_nc_waiting(false);
+            match result {
+                Ok(Some((account, password))) => {
+                    close_dialog(&ui);
+                    app.set_nextcloud(account, password);
+                }
+                Ok(None) => {}
+                Err(e) => ui.set_dialog_error(s(format!("{e:#}"))),
+            }
+        });
+    }
+
+    fn nextcloud_cancel(&self) {
+        if let Some(cancel) = self.st.borrow_mut().login_cancel.take() {
+            cancel.store(true, Ordering::SeqCst);
+        }
+        let ui = self.ui();
+        ui.set_nc_waiting(false);
+        close_dialog(&ui);
+    }
+
+    /// Starts syncing through a Nextcloud folder, signed in with an app password for this PC.
+    fn set_nextcloud(&self, account: NextcloudAccount, password: String) {
+        let ui = self.ui();
+        {
+            let mut st = self.st.borrow_mut();
+            let st = &mut *st;
+            let folder = account.folder.clone();
+            let saved = secrets::set(nextcloud::PASSWORD_KEY, &password).and_then(|()| {
+                st.cloud.nextcloud = Some(account);
+                st.cloud.save(&st.data_dir)
+            });
+            st.cloud_error = None;
+            match saved {
+                Ok(()) => show_info(
+                    &ui,
+                    format!(
+                        "Connected to Nextcloud. Categories and rules sync through the {folder} folder."
+                    ),
+                ),
+                Err(e) => {
+                    st.cloud.nextcloud = None;
+                    show_error(&ui, e.context("could not save the Nextcloud sign-in"));
+                }
+            }
+            st.show_cloud(&ui);
+        }
+        self.cloud_sync();
+    }
+
+    fn stop_cloud_sync(&self) {
+        self.cloud_timer.stop();
+        let ui = self.ui();
+        let mut st = self.st.borrow_mut();
+        st.stop_cloud_sync();
+        st.show_cloud(&ui);
+        show_info(
+            &ui,
+            "Stopped syncing. This PC's sign-in was removed from Nextcloud.",
+        );
+    }
 }
 
 impl State {
@@ -706,11 +1035,9 @@ impl State {
     fn try_refresh_all(&mut self, ui: &AppWindow) -> Result<()> {
         self.categories = db::categories(&self.conn)?;
         let names = || self.categories.iter().map(|c| c.name.clone());
-        let uncategorized = || std::iter::once("Uncategorized".to_string());
-        ui.set_category_names(strings(uncategorized().chain(names())));
         ui.set_category_filter_names(strings(
-            std::iter::once("All categories".to_string())
-                .chain(uncategorized())
+            ["All categories".to_string(), "Uncategorized".to_string()]
+                .into_iter()
                 .chain(names()),
         ));
         ui.set_rule_category_names(strings(names()));
@@ -980,6 +1307,98 @@ impl State {
             Ok(v) => ui.set_sfin_connected(v.is_some()),
             Err(e) => show_error(ui, e),
         }
+        self.show_cloud(ui);
+    }
+
+    /// Category picker rows for the search text: Uncategorized, then matches by kind.
+    fn refresh_picker(&self, ui: &AppWindow) {
+        let query = ui.get_picker_query().trim().to_lowercase();
+        let current = self
+            .picker_txn
+            .as_deref()
+            .and_then(|id| db::txn(&self.conn, id).ok().flatten())
+            .and_then(|t| t.category_id);
+        let mut rows = Vec::new();
+        if query.is_empty() {
+            rows.push(PickRow {
+                index: 0,
+                label: s("Uncategorized"),
+                header: false,
+                selected: current.is_none(),
+            });
+        }
+        let sections = [
+            (CategoryKind::Expense, "Spending"),
+            (CategoryKind::Income, "Income"),
+            (CategoryKind::Transfer, "Transfers"),
+        ];
+        for (kind, title) in sections {
+            let matches: Vec<PickRow> = (self.categories.iter().enumerate())
+                .filter(|(_, c)| c.kind == kind && c.name.to_lowercase().contains(&query))
+                .map(|(i, c)| PickRow {
+                    index: i as i32 + 1,
+                    label: s(&c.name),
+                    header: false,
+                    selected: current == Some(c.id),
+                })
+                .collect();
+            if !matches.is_empty() {
+                rows.push(PickRow {
+                    label: s(title),
+                    header: true,
+                    ..Default::default()
+                });
+                rows.extend(matches);
+            }
+        }
+        let exists = self
+            .categories
+            .iter()
+            .any(|c| c.name.to_lowercase() == query);
+        ui.set_picker_can_create(!query.is_empty() && !exists);
+        ui.set_picker_rows(model(rows));
+    }
+
+    fn show_cloud(&self, ui: &AppWindow) {
+        let Some(account) = &self.cloud.nextcloud else {
+            ui.set_cloud_on(false);
+            ui.set_cloud_syncing(false);
+            return;
+        };
+        let status = if self.cloud_busy {
+            "Syncing…".to_string()
+        } else if let Some(e) = &self.cloud_error {
+            e.clone()
+        } else {
+            match self.cloud.last_sync.as_deref().and_then(age_label) {
+                Some((l, _)) if l == "now" => "Synced just now".to_string(),
+                Some((l, _)) => format!("Synced {l} ago"),
+                None => "Not synced yet".to_string(),
+            }
+        };
+        ui.set_cloud_on(true);
+        ui.set_cloud_account(s(format!("{} on {}", account.login_name, account.host())));
+        ui.set_cloud_status(s(format!("Folder {} · {status}", account.folder)));
+        ui.set_cloud_error(self.cloud_error.is_some() && !self.cloud_busy);
+        ui.set_cloud_syncing(self.cloud_busy);
+    }
+
+    /// Signs this PC out of Nextcloud, deleting its app password there and
+    /// here. Joining again later starts over, with this PC's values as the newest.
+    fn stop_cloud_sync(&mut self) {
+        if let Some(account) = self.cloud.nextcloud.take() {
+            if let Ok(server) = nextcloud_client(account) {
+                std::thread::spawn(move || server.revoke());
+            }
+            let _ = secrets::delete(nextcloud::PASSWORD_KEY);
+        }
+        self.cloud = cloud_sync::Config::for_device(self.cloud.device.clone());
+        if self.cloud.save(&self.data_dir).is_err() {
+            // Without the file, sync is off too.
+            let _ = std::fs::remove_file(cloud_sync::Config::path(&self.data_dir));
+        }
+        self.cloud_error = None;
+        self.cloud_again = false;
     }
 
     /// Manual category; offers it as a rule.
@@ -1040,6 +1459,48 @@ impl State {
             transfer: t.is_transfer,
         }
     }
+}
+
+fn nextcloud_client(account: NextcloudAccount) -> Result<Nextcloud> {
+    let password = secrets::get(nextcloud::PASSWORD_KEY)?.context(nextcloud::SIGNED_OUT)?;
+    Nextcloud::new(account, password)
+}
+
+/// A result from a background thread, and who waits for it.
+type Slot<T> = Arc<Mutex<(Option<Result<T>>, Option<Waker>)>>;
+
+/// A result from a background thread, awaited on the UI thread.
+struct Pending<T>(Slot<T>);
+
+impl<T> Future for Pending<T> {
+    type Output = Result<T>;
+
+    fn poll(self: Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> Poll<Result<T>> {
+        let mut slot = self.0.lock().unwrap();
+        match slot.0.take() {
+            Some(result) => Poll::Ready(result),
+            None => {
+                slot.1 = Some(cx.waker().clone());
+                Poll::Pending
+            }
+        }
+    }
+}
+
+/// Runs blocking `work` (network, a second connection) on its own thread.
+fn background<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Pending<T> {
+    let shared: Slot<T> = Arc::new(Mutex::new((None, None)));
+    let slot = shared.clone();
+    std::thread::spawn(move || {
+        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
+            .unwrap_or_else(|_| Err(anyhow!("the background task stopped unexpectedly")));
+        let mut slot = slot.lock().unwrap();
+        slot.0 = Some(result);
+        if let Some(waker) = slot.1.take() {
+            waker.wake();
+        }
+    });
+    Pending(shared)
 }
 
 fn sync_due(conn: &Connection, interval_index: i32) -> bool {

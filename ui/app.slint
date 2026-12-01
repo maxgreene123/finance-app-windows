@@ -1,7 +1,7 @@
-import { CheckBox, LineEdit } from "std-widgets.slint";
+import { CheckBox, LineEdit, ListView } from "std-widgets.slint";
 import { Theme, Icon } from "theme.slint";
-import { AccountRow, SpendRow, TxnRow, RuleRow } from "types.slint";
-import { Body, Caption, ContentDialog, InfoBar, NavItem, PageTitle } from "controls.slint";
+import { AccountRow, SpendRow, TxnRow, RuleRow, PickRow } from "types.slint";
+import { Body, Caption, ContentDialog, Glyph, InfoBar, NavItem, PageTitle } from "controls.slint";
 import { DashboardPage } from "pages/dashboard.slint";
 import { AccountsPage } from "pages/accounts.slint";
 import { TransactionsPage } from "pages/transactions.slint";
@@ -9,7 +9,47 @@ import { RulesPage } from "pages/rules.slint";
 import { SettingsPage } from "pages/settings.slint";
 import { WelcomePage } from "pages/welcome.slint";
 
-export { AccountRow, SpendRow, TxnRow, RuleRow }
+export { AccountRow, SpendRow, TxnRow, RuleRow, PickRow }
+
+// Category picker line: a section header or a category to pick.
+component PickLine {
+    in property <PickRow> item;
+    callback chosen(int);
+
+    height: root.item.header ? 32px : 36px;
+    if root.item.header: Caption {
+        x: 4px;
+        width: parent.width - 8px;
+        height: parent.height;
+        text: root.item.label;
+        vertical-alignment: bottom;
+    }
+    if !root.item.header: Rectangle {
+        border-radius: 4px;
+        background: touch.pressed ? Theme.subtle-pressed : touch.has-hover || root.item.selected ? Theme.subtle-hover : transparent;
+        accessible-role: button;
+        accessible-label: root.item.label;
+        accessible-item-selected: root.item.selected;
+        accessible-action-default => { root.chosen(root.item.index); }
+        touch := TouchArea {
+            clicked => { root.chosen(root.item.index); }
+        }
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: 8px;
+            Body {
+                text: root.item.label;
+                horizontal-stretch: 1;
+            }
+            if root.item.selected: Glyph {
+                text: Icon.check;
+                width: 16px;
+                color: Theme.accent;
+            }
+        }
+    }
+}
 
 export component AppWindow inherits Window {
     title: "Finance";
@@ -59,7 +99,6 @@ export component AppWindow inherits Window {
     // Transactions
     in property <[TxnRow]> txns;
     in property <[string]> account-names;
-    in property <[string]> category-names;
     in property <[string]> category-filter-names;
     in-out property <int> account-filter;
     in-out property <int> category-filter;
@@ -68,6 +107,12 @@ export component AppWindow inherits Window {
     in property <string> txn-footer;
     in property <bool> learn-visible;
     in property <string> learn-text;
+
+    // Category picker
+    in property <string> picker-title;
+    in property <[PickRow]> picker-rows;
+    in-out property <string> picker-query;
+    in property <bool> picker-can-create;
 
     // Rules
     in property <[RuleRow]> rules;
@@ -84,7 +129,17 @@ export component AppWindow inherits Window {
     in-out property <int> interval-index: 2;
     in property <string> data-dir;
 
-    // Dialogs: "", export, import, disconnect, reset.
+    // Sync between devices
+    in property <bool> cloud-on;
+    in property <string> cloud-account;
+    in property <string> cloud-status;
+    in property <bool> cloud-error;
+    in property <bool> cloud-syncing;
+    in-out property <string> nc-server;
+    in-out property <string> nc-folder: "Finance";
+    in property <bool> nc-waiting;
+
+    // Dialogs: "", export, import, disconnect, reset, category, nextcloud.
     in-out property <string> dialog;
     in-out property <string> dialog-passphrase;
     in-out property <string> dialog-error;
@@ -102,7 +157,16 @@ export component AppWindow inherits Window {
     callback txn-filters-changed();
     callback txn-month-prev();
     callback txn-month-next();
-    callback set-category(string, int);
+    callback pick-category(string);
+    callback picker-query-changed();
+    callback picker-choose(int);
+    callback picker-accept();
+    callback picker-create();
+    callback connect-nextcloud();
+    callback nextcloud-sign-in();
+    callback nextcloud-cancel();
+    callback cloud-sync-now();
+    callback stop-cloud-sync();
     callback learn-accept();
     callback learn-dismiss();
     callback add-rule();
@@ -277,7 +341,6 @@ export component AppWindow inherits Window {
                 visible: root.panel == "txns";
                 rows: root.txns;
                 account-names: root.account-names;
-                category-names: root.category-names;
                 category-filter-names: root.category-filter-names;
                 account-filter <=> root.account-filter;
                 category-filter <=> root.category-filter;
@@ -289,7 +352,7 @@ export component AppWindow inherits Window {
                 filters-changed => { root.txn-filters-changed(); }
                 month-prev => { root.txn-month-prev(); }
                 month-next => { root.txn-month-next(); }
-                set-category(id, i) => { root.set-category(id, i); }
+                pick-category(id) => { root.pick-category(id); }
                 learn-accept => { root.learn-accept(); }
                 learn-dismiss => { root.learn-dismiss(); }
             }
@@ -319,6 +382,14 @@ export component AppWindow inherits Window {
                 busy: root.busy;
                 interval-index <=> root.interval-index;
                 data-dir: root.data-dir;
+                cloud-on: root.cloud-on;
+                cloud-account: root.cloud-account;
+                cloud-status: root.cloud-status;
+                cloud-error: root.cloud-error;
+                cloud-syncing: root.cloud-syncing;
+                connect-nextcloud => { root.connect-nextcloud(); }
+                cloud-sync-now => { root.cloud-sync-now(); }
+                stop-cloud-sync => { root.stop-cloud-sync(); }
                 connect => { root.connect-simplefin(); }
                 disconnect => { root.open-dialog("disconnect"); }
                 open-bridge => { root.open-bridge(); }
@@ -391,6 +462,62 @@ export component AppWindow inherits Window {
             text <=> root.dialog-passphrase;
             accepted => { root.confirm-import(); }
             init => { self.focus(); }
+        }
+    }
+
+    if root.dialog == "category": ContentDialog {
+        width: root.width;
+        height: root.height;
+        title: root.picker-title;
+        primary-text: "Create category";
+        primary-enabled: root.picker-can-create;
+        primary => { root.picker-create(); }
+        close => { root.close-dialog(); }
+        LineEdit {
+            placeholder-text: "Search categories";
+            text <=> root.picker-query;
+            edited => { root.picker-query-changed(); }
+            accepted => { root.picker-accept(); }
+            init => { self.focus(); }
+        }
+        ListView {
+            height: 320px;
+            for row in root.picker-rows: PickLine {
+                item: row;
+                chosen(i) => { root.picker-choose(i); }
+            }
+        }
+        Caption {
+            text: root.picker-can-create ? "Select Create category to add \"" + root.picker-query + "\" and use it." : "Type a name to search, or to create a category.";
+            wrap: word-wrap;
+        }
+    }
+
+    if root.dialog == "nextcloud": ContentDialog {
+        width: root.width;
+        height: root.height;
+        title: "Connect Nextcloud";
+        primary-text: root.nc-waiting ? "Waiting…" : "Sign in";
+        primary-enabled: !root.nc-waiting;
+        error: root.dialog-error;
+        primary => { root.nextcloud-sign-in(); }
+        close => { root.nextcloud-cancel(); }
+        LineEdit {
+            placeholder-text: "Server, such as cloud.example.com";
+            text <=> root.nc-server;
+            enabled: !root.nc-waiting;
+            accepted => { root.nextcloud-sign-in(); }
+            init => { self.focus(); }
+        }
+        LineEdit {
+            placeholder-text: "Folder (Finance)";
+            text <=> root.nc-folder;
+            enabled: !root.nc-waiting;
+            accepted => { root.nextcloud-sign-in(); }
+        }
+        Body {
+            text: root.nc-waiting ? "Waiting for you to grant access in the browser…" : "Finance opens Nextcloud in your browser so you can sign in. Use the same server and folder on your other devices. The folder is created if needed.";
+            wrap: word-wrap;
         }
     }
 

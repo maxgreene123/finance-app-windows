@@ -34,3 +34,11 @@ export struct RuleRow {
     description: string,
     category: string,
 }
+
+// A line in the category picker: a section header or a category to pick.
+export struct PickRow {
+    index: int,
+    label: string,
+    header: bool,
+    selected: bool,
+}

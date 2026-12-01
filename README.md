@@ -15,6 +15,14 @@ The Bridge refreshes about once a day and keeps 90 days of history. For older hi
 
 The first match wins: your manual choice, your rules, transfers, then the built-in rules in `src/categorize/defaults.rs`. When you change a category by hand, Finance offers to make it a rule. Transfers don't count as spending.
 
+To change a transaction's category, select it in **Transactions**. Type to search, or type a new name and select **Create category**.
+
+## Sync between devices
+
+In **Settings**, under **Sync between devices**, select **Connect Nextcloud…**, enter your server and a folder (default `Finance`), and sign in in the browser. Use the same server and folder on your other PCs and in Finance for iPhone and Mac. Finance gets an app password for that PC and keeps it in Windows Credential Manager. **Stop syncing** deletes it on the server. The server must use HTTPS.
+
+Custom categories, rules, and categories you pick by hand sync through it, and the newest change wins. Icons picked on iPhone and Mac sync too. Each device keeps its own SimpleFIN connection for bank data. Each device writes `finance-sync-<device id>.json` to the folder and keeps its sync state in `cloud-sync.json` next to `finance.db`. Finance syncs on launch, a moment after you change a category or rule, after a bank sync, and every 5 minutes while it's open.
+
 ## Data
 
 Data is in `Documents\finance-data\finance.db`, an unencrypted SQLite file. Set `FINANCE_DATA_DIR` to use another folder. The SimpleFIN key is in Windows Credential Manager.
