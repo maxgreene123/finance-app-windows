@@ -1,7 +1,7 @@
 slint::include_modules!();
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt::Display;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -16,7 +16,7 @@ use slint::winit_030::{WinitWindowAccessor, winit};
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use windows_sys::Win32::Foundation::HWND;
 
-use finance::cloud_sync::{self, SyncFile};
+use finance::cloud_sync::{self, SyncFile, SyncMode};
 use finance::model::*;
 use finance::nextcloud::{self, Nextcloud, NextcloudAccount};
 use finance::simplefin::{self, Bridge};
@@ -42,6 +42,7 @@ struct State {
     picker_txn: Option<String>,
     /// Category sync through Nextcloud.
     cloud: cloud_sync::Config,
+    peers: BTreeMap<String, String>,
     cloud_busy: bool,
     /// Something changed during a category sync: sync again after it.
     cloud_again: bool,
@@ -93,6 +94,7 @@ pub fn run(conn: Connection, db_path: PathBuf, data_dir: PathBuf) -> Result<()> 
             learn: None,
             pending_import: None,
             picker_txn: None,
+            peers: BTreeMap::new(),
             cloud_busy: false,
             cloud_again: false,
             cloud_error: None,
@@ -138,6 +140,7 @@ pub fn run(conn: Connection, db_path: PathBuf, data_dir: PathBuf) -> Result<()> 
         on_connect_nextcloud() => app.open_nextcloud(),
         on_nextcloud_sign_in() => app.nextcloud_sign_in(),
         on_nextcloud_cancel() => app.nextcloud_cancel(),
+        on_change_sync_mode(index) => app.change_sync_mode(index),
         on_cloud_sync_now() => app.cloud_sync(),
         on_change_cloud_folder() => app.open_cloud_folder(),
         on_save_cloud_folder() => app.set_cloud_folder(),
@@ -838,7 +841,7 @@ impl App {
     /// on the UI thread, then uploads this PC's file. Does nothing when sync is off.
     fn cloud_sync(&self) {
         let ui = self.ui();
-        let (client, device) = {
+        let (client, device, two_way) = {
             let mut st = self.st.borrow_mut();
             let Some(account) = st.cloud.nextcloud.clone() else {
                 return;
@@ -851,7 +854,11 @@ impl App {
                 Ok(client) => {
                     st.cloud_busy = true;
                     st.show_cloud(&ui);
-                    (client, st.cloud.device.clone())
+                    (
+                        client,
+                        st.cloud.device.clone(),
+                        st.cloud.mode == SyncMode::TwoWay,
+                    )
                 }
                 Err(e) => {
                     st.cloud_error = Some(format!("{e:#}"));
@@ -863,9 +870,10 @@ impl App {
         let _ = slint::spawn_local(async move {
             let account = client.account.clone();
             let reader = client.clone();
-            let result = match background(move || reader.read(&device)).await {
+            let result = match background(move || reader.read(&device, two_way)).await {
                 Ok(remote) => match app.merge_cloud(&account, &remote) {
-                    Ok(file) => background(move || client.write(&file)).await,
+                    Ok(Some(file)) => background(move || client.write(&file)).await,
+                    Ok(None) => Ok(()),
                     Err(e) => Err(e),
                 },
                 Err(e) => Err(e),
@@ -875,13 +883,26 @@ impl App {
     }
 
     /// On the UI thread, so no edit lands between reading and applying.
-    fn merge_cloud(&self, account: &NextcloudAccount, remote: &[SyncFile]) -> Result<SyncFile> {
+    fn merge_cloud(
+        &self,
+        account: &NextcloudAccount,
+        remote: &[SyncFile],
+    ) -> Result<Option<SyncFile>> {
         let ui = self.ui();
         let mut st = self.st.borrow_mut();
         let st = &mut *st;
         if st.cloud.nextcloud.as_ref() != Some(account) {
             bail!("sync settings changed");
         }
+        st.peers = remote
+            .iter()
+            .map(|f| {
+                (
+                    f.device.clone(),
+                    f.platform.clone().unwrap_or_else(|| "Device".into()),
+                )
+            })
+            .collect();
         let (file, changed) = cloud_sync::sync_with(&st.conn, &mut st.cloud, remote)?;
         st.cloud.save(&st.data_dir)?;
         if changed {
@@ -899,8 +920,11 @@ impl App {
             if st.cloud.nextcloud.as_ref() == Some(account) {
                 st.cloud_error = result
                     .and_then(|()| {
-                        st.cloud.last_sync = Some(Utc::now().to_rfc3339());
-                        st.cloud.save(&st.data_dir)
+                        if st.cloud.mode != SyncMode::ChooseSource {
+                            st.cloud.last_sync = Some(Utc::now().to_rfc3339());
+                            st.cloud.save(&st.data_dir)?;
+                        }
+                        Ok::<(), anyhow::Error>(())
                     })
                     .err()
                     .map(|e| format!("{e:#}"));
@@ -911,6 +935,30 @@ impl App {
         if again {
             self.cloud_sync();
         }
+    }
+
+    fn change_sync_mode(&self, index: i32) {
+        let ui = self.ui();
+        {
+            let mut st = self.st.borrow_mut();
+            let Some((mode, _)) = st.sync_options().into_iter().nth(index as usize) else {
+                return;
+            };
+            if st.cloud_busy || mode == st.cloud.mode {
+                return st.show_cloud(&ui);
+            }
+            let old = std::mem::replace(&mut st.cloud.mode, mode);
+            let last = st.cloud.last_sync.take();
+            if let Err(err) = st.cloud.save(&st.data_dir) {
+                st.cloud.mode = old;
+                st.cloud.last_sync = last;
+                st.show_cloud(&ui);
+                return show_error(&ui, err);
+            }
+            st.cloud_error = None;
+            st.show_cloud(&ui);
+        }
+        self.cloud_sync();
     }
 
     fn open_nextcloud(&self) {
@@ -1044,6 +1092,7 @@ impl App {
                 st.cloud.last_sync = last_sync;
                 return ui.set_dialog_error(s(format!("could not save the folder: {e:#}")));
             }
+            st.peers.clear();
             st.cloud_error = None;
             close_dialog(&ui);
             show_info(
@@ -1399,7 +1448,45 @@ impl State {
         ui.set_picker_rows(model(rows));
     }
 
+    fn sync_options(&self) -> Vec<(SyncMode, String)> {
+        let mut options = vec![
+            (SyncMode::TwoWay, "Two-way · all devices".into()),
+            (SyncMode::DownloadAll, "Download only · all devices".into()),
+            (
+                SyncMode::ChooseSource,
+                "Download only · choose a device…".into(),
+            ),
+        ];
+        let mut peers = self.peers.clone();
+        if let SyncMode::DownloadFrom(id) = &self.cloud.mode {
+            peers.entry(id.clone()).or_insert_with(|| "Device".into());
+        }
+        options.extend(peers.into_iter().map(|(id, platform)| {
+            let label = format!(
+                "Download from {platform} · {}",
+                id.split('-').next().unwrap_or(&id)
+            );
+            (SyncMode::DownloadFrom(id), label)
+        }));
+        options
+    }
+
     fn show_cloud(&self, ui: &AppWindow) {
+        let options = self.sync_options();
+        let index = options
+            .iter()
+            .position(|(mode, _)| mode == &self.cloud.mode)
+            .unwrap_or(0);
+        ui.set_sync_modes(strings(options.into_iter().map(|(_, label)| label)));
+        ui.set_sync_mode_index(index as i32);
+        ui.set_this_device(s(format!(
+            "Windows · {}",
+            self.cloud
+                .device
+                .split('-')
+                .next()
+                .unwrap_or(&self.cloud.device)
+        )));
         let Some(account) = &self.cloud.nextcloud else {
             ui.set_cloud_on(false);
             ui.set_cloud_syncing(false);
@@ -1409,6 +1496,12 @@ impl State {
             "Syncing…".to_string()
         } else if let Some(e) = &self.cloud_error {
             e.clone()
+        } else if self.cloud.mode == SyncMode::ChooseSource {
+            if self.peers.is_empty() {
+                "No other devices found".into()
+            } else {
+                "Choose a device in Sync mode".into()
+            }
         } else {
             match self.cloud.last_sync.as_deref().and_then(age_label) {
                 Some((l, _)) if l == "now" => "Synced just now".to_string(),
@@ -1432,6 +1525,7 @@ impl State {
             }
             let _ = secrets::delete(nextcloud::PASSWORD_KEY);
         }
+        self.peers.clear();
         self.cloud = cloud_sync::Config::for_device(self.cloud.device.clone());
         if self.cloud.save(&self.data_dir).is_err() {
             // Without the file, sync is off too.

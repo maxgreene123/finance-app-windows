@@ -13,6 +13,10 @@ export component SettingsPage {
     in property <bool> busy;
     in-out property <int> interval-index: 2;
     in property <string> data-dir;
+    in property <[string]> sync-modes;
+    in-out property <int> sync-mode-index;
+    in property <string> this-device;
+    callback change-sync-mode(int);
     in property <bool> cloud-on;
     in property <string> cloud-account;
     in property <string> cloud-status;
@@ -92,6 +96,18 @@ export component SettingsPage {
             }
 
             Section { text: "Sync between devices"; }
+            SettingsCard {
+                icon: Icon.sync;
+                header: "Sync mode";
+                description: "This device: " + root.this-device;
+                ComboBox {
+                    width: 300px;
+                    enabled: !root.cloud-syncing;
+                    model: root.sync-modes;
+                    current-index <=> root.sync-mode-index;
+                    selected => { root.change-sync-mode(self.current-index); }
+                }
+            }
             if !root.cloud-on: SettingsCard {
                 icon: Icon.cloud;
                 header: "Nextcloud";

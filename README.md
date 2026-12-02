@@ -21,7 +21,9 @@ To change a transaction's category, select it in **Transactions**. Type to searc
 
 In **Settings**, under **Sync between devices**, select **Connect Nextcloud…**, enter your server and a folder (default `Finance`), and sign in in the browser. Use the same server and folder on your other PCs and in Finance for iPhone and Mac. Finance gets an app password for that PC and keeps it in Windows Credential Manager. **Stop syncing** deletes it on the server. The server must use HTTPS.
 
-Custom categories, rules, and categories you pick by hand sync through it, and the newest change wins. Category icons picked on Linux, iPhone, and Mac sync too. Each device keeps its own SimpleFIN connection for bank data. Each device writes `finance-sync-<device id>.json` to the folder and keeps its sync state in `cloud-sync.json` next to `finance.db`. Finance syncs on launch, a moment after you change a category or rule, after a bank sync, and every 5 minutes while it's open.
+Custom categories, rules, and categories you pick by hand sync through it, and the newest change wins. Category icons picked on Linux, iPhone, and Mac sync too. Each device keeps its own SimpleFIN connection for bank data. Each device in two-way mode writes `finance-sync-<device id>.json` to the folder and keeps its sync state in `cloud-sync.json` next to `finance.db`. Finance syncs on launch, a moment after you change a category or rule, after a bank sync, and every 5 minutes while it's open.
+
+Choose **Sync mode** before connecting or change it in Settings. **Two-way** shares edits with all devices. **Download only** applies published values to this device. Choose all devices for the newest change per item, or choose a single device to follow its copy. Local items absent from that copy stay on this device. Each publishing device keeps its own file. Older files show a device ID until the updated publisher syncs.
 
 ## Data
 

@@ -16,7 +16,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 
@@ -48,6 +48,8 @@ impl Entry {
 /// What a device writes to the shared folder.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SyncFile {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub platform: Option<String>,
     pub version: i64,
     pub device: String,
     pub entries: BTreeMap<String, Entry>,
@@ -56,6 +58,7 @@ pub struct SyncFile {
 impl SyncFile {
     pub fn new(device: &str, entries: BTreeMap<String, Entry>) -> Self {
         SyncFile {
+            platform: Some("Windows".into()),
             version: 1,
             device: device.to_string(),
             entries,
@@ -84,11 +87,22 @@ pub struct State {
     pub observed: BTreeMap<String, String>,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SyncMode {
+    #[default]
+    TwoWay,
+    ChooseSource,
+    DownloadAll,
+    DownloadFrom(String),
+}
+
 /// Sync settings for one database, in `cloud-sync.json` next to `finance.db`
 /// since the merge state describes that database. The app password is in
 /// Credential Manager.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Config {
+    #[serde(default)]
+    pub mode: SyncMode,
     pub device: String,
     #[serde(default)]
     pub nextcloud: Option<NextcloudAccount>,
@@ -109,6 +123,7 @@ impl Config {
     /// Sync off, keeping the device id.
     pub fn for_device(device: String) -> Self {
         Config {
+            mode: SyncMode::TwoWay,
             device,
             nextcloud: None,
             last_sync: None,
@@ -240,18 +255,21 @@ pub fn merge(
         .iter()
         .filter(|f| f.version == 1 && f.device != device)
     {
-        for (key, entry) in &file.entries {
-            if state
-                .entries
-                .get(key)
-                .is_none_or(|old| entry.is_newer_than(old))
-            {
-                state.entries.insert(key.clone(), entry.clone());
-            }
+        merge_entries(&mut state.entries, &file.entries);
+    }
+    differences(&state.entries, local)
+}
+
+fn merge_entries(entries: &mut BTreeMap<String, Entry>, incoming: &BTreeMap<String, Entry>) {
+    for (key, entry) in incoming {
+        if entries.get(key).is_none_or(|old| entry.is_newer_than(old)) {
+            entries.insert(key.clone(), entry.clone());
         }
     }
-    state
-        .entries
+}
+
+fn differences(entries: &BTreeMap<String, Entry>, local: &BTreeMap<String, String>) -> Changes {
+    entries
         .iter()
         .filter(|(key, entry)| entry.value.as_ref() != local.get(*key))
         .map(|(key, entry)| (key.clone(), entry.value.clone()))
@@ -353,7 +371,10 @@ pub fn sync_with(
     conn: &Connection,
     config: &mut Config,
     remote: &[SyncFile],
-) -> Result<(SyncFile, bool)> {
+) -> Result<(Option<SyncFile>, bool)> {
+    if config.mode != SyncMode::TwoWay {
+        return Ok((None, download(conn, config, remote)?));
+    }
     let mut state = config.state.clone();
     if !conn.query_row("SELECT EXISTS(SELECT 1 FROM transactions)", [], |r| {
         r.get::<_, bool>(0)
@@ -370,7 +391,48 @@ pub fn sync_with(
     };
     config.state = state;
     let file = SyncFile::new(&config.device, config.state.entries.clone());
-    Ok((file, !changes.is_empty()))
+    Ok((Some(file), !changes.is_empty()))
+}
+
+fn download(conn: &Connection, config: &mut Config, remote: &[SyncFile]) -> Result<bool> {
+    let files = remote
+        .iter()
+        .filter(|file| file.version == 1 && file.device != config.device);
+    let mut entries = BTreeMap::new();
+    match &config.mode {
+        SyncMode::DownloadAll => {
+            for file in files {
+                merge_entries(&mut entries, &file.entries);
+            }
+        }
+        SyncMode::DownloadFrom(id) => {
+            let file = files
+                .into_iter()
+                .find(|f| &f.device == id)
+                .context("Selected device has no sync file in this folder.")?;
+            entries = file.entries.clone();
+        }
+        SyncMode::ChooseSource => return Ok(false),
+        SyncMode::TwoWay => bail!("expected a download source"),
+    }
+    let local = snapshot(conn)?;
+    let changes = differences(&entries, &local);
+    apply(conn, &changes)?;
+    let observed = if changes.is_empty() {
+        local
+    } else {
+        snapshot(conn)?
+    };
+    // Only downloaded keys become observed. Local-only edits can still be shared when two-way sync resumes.
+    for key in entries.keys() {
+        if let Some(value) = observed.get(key) {
+            config.state.observed.insert(key.clone(), value.clone());
+        } else {
+            config.state.observed.remove(key);
+        }
+    }
+    merge_entries(&mut config.state.entries, &entries);
+    Ok(!changes.is_empty())
 }
 
 /// After a backup replaced the database: takes its values as already seen, so
@@ -516,8 +578,38 @@ mod tests {
         sync_with(&conn, &mut config, &[]).unwrap();
         set_category_icons(&conn, &BTreeMap::new()).unwrap();
         let (file, _) = sync_with(&conn, &mut config, &[]).unwrap();
-        assert_eq!(file.entries["icon:Dining"].value, None);
+        assert_eq!(file.unwrap().entries["icon:Dining"].value, None);
         assert!(category_icons(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn download_modes_do_not_publish_or_stamp_local_edits() {
+        let conn = db::open_in_memory().unwrap();
+        let mut cfg = Config::for_device("LINUX".into());
+        db::add_category(&conn, "Private", CategoryKind::Expense).unwrap();
+        let file = |id, value, time| {
+            SyncFile::new(
+                id,
+                [("icon:Dining".into(), entry(Some(value), time, id))].into(),
+            )
+        };
+        let files = [file("WIN", "fork.knife", 1.0), file("MAC", "mug.fill", 2.0)];
+        cfg.mode = SyncMode::ChooseSource;
+        assert!(sync_with(&conn, &mut cfg, &files).unwrap().0.is_none());
+        assert!(category_icons(&conn).unwrap().is_empty());
+        cfg.mode = SyncMode::DownloadFrom("WIN".into());
+        assert!(sync_with(&conn, &mut cfg, &files).unwrap().0.is_none());
+        assert_eq!(category_icons(&conn).unwrap()["Dining"], "fork.knife");
+        assert!(sync_with(&conn, &mut cfg, &files[1..]).is_err());
+        cfg.mode = SyncMode::DownloadAll;
+        let (upload, _) = sync_with(&conn, &mut cfg, &files).unwrap();
+        assert!(upload.is_none());
+        assert_eq!(category_icons(&conn).unwrap()["Dining"], "mug.fill");
+        assert!(!cfg.state.entries.contains_key("category:Private"));
+        cfg.mode = SyncMode::TwoWay;
+        let upload = sync_with(&conn, &mut cfg, &files).unwrap().0.unwrap();
+        assert_eq!(upload.entries["icon:Dining"].time, 2.0);
+        assert_eq!(upload.entries["category:Private"].device, "LINUX");
     }
 
     #[test]
@@ -546,11 +638,11 @@ mod tests {
         let id = db::add_category(&a, "Coffee", CategoryKind::Expense).unwrap();
         set_category_icons(&a, &map(&[("Coffee", "mug.fill")])).unwrap();
         let (file, _) = sync_with(&a, &mut ca, &[]).unwrap();
-        sync_with(&b, &mut cb, &[file]).unwrap();
+        sync_with(&b, &mut cb, &[file.unwrap()]).unwrap();
 
         db::rename_category(&a, id, "Cafe").unwrap();
         let (file, _) = sync_with(&a, &mut ca, &[]).unwrap();
-        sync_with(&b, &mut cb, &[file]).unwrap();
+        sync_with(&b, &mut cb, &[file.unwrap()]).unwrap();
         assert!(db::category_id(&b, "Coffee").unwrap().is_none());
         assert_eq!(snapshot(&a).unwrap(), snapshot(&b).unwrap());
         assert_eq!(category_icons(&b).unwrap(), map(&[("Cafe", "mug.fill")]));
@@ -582,7 +674,7 @@ mod tests {
         let mut ca = Config::for_device("A".into());
         let mut cb = Config::for_device("B".into());
         let (fa, _) = sync_with(&a, &mut ca, &[]).unwrap();
-        let (_, changed) = sync_with(&b, &mut cb, &[fa]).unwrap();
+        let (_, changed) = sync_with(&b, &mut cb, &[fa.unwrap()]).unwrap();
         assert!(changed);
 
         let coffee_b = db::category_id(&b, "Coffee").unwrap();
@@ -599,7 +691,7 @@ mod tests {
         // Clearing the choice on B clears it on A.
         db::set_txn_category(&b, "t1", None, CategorySource::None).unwrap();
         let (fb, _) = sync_with(&b, &mut cb, &[]).unwrap();
-        sync_with(&a, &mut ca, &[fb]).unwrap();
+        sync_with(&a, &mut ca, &[fb.unwrap()]).unwrap();
         assert_ne!(
             db::txn(&a, "t1").unwrap().unwrap().category_source,
             CategorySource::User

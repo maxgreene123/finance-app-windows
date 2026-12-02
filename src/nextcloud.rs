@@ -71,9 +71,9 @@ impl Nextcloud {
     }
 
     /// The other devices' sync files. A missing folder is created and read as empty.
-    pub fn read(&self, device: &str) -> Result<Vec<SyncFile>> {
+    pub fn read(&self, device: &str, create_missing: bool) -> Result<Vec<SyncFile>> {
         let mut files = Vec::new();
-        for name in self.list()? {
+        for name in self.list(create_missing)? {
             if !cloud_sync::is_sync_file(&name, device) {
                 continue;
             }
@@ -83,7 +83,10 @@ impl Nextcloud {
             }
             let body = check(reply)?.bytes()?;
             // A file that doesn't decode may still be uploading; the next sync reads it.
-            if let Ok(file) = serde_json::from_slice(&body) {
+            if let Ok(file) = serde_json::from_slice::<SyncFile>(&body)
+                && file.version == 1
+                && cloud_sync::file_name(&file.device) == name
+            {
                 files.push(file);
             }
         }
@@ -145,7 +148,7 @@ impl Nextcloud {
     }
 
     /// Names in the folder.
-    fn list(&self) -> Result<Vec<String>> {
+    fn list(&self, create_missing: bool) -> Result<Vec<String>> {
         let body = r#"<?xml version="1.0"?><d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>"#;
         let reply = self.send(
             self.request(Method::from_bytes(b"PROPFIND")?, self.folder_url()?)
@@ -155,10 +158,11 @@ impl Nextcloud {
         )?;
         match reply.status().as_u16() {
             207 => Ok(href_names(&reply.text()?)),
-            404 => {
+            404 if create_missing => {
                 self.make_folder()?;
                 Ok(Vec::new())
             }
+            404 => bail!("The sync folder does not exist yet."),
             code => bail!("Nextcloud returned HTTP {code}."),
         }
     }
@@ -598,7 +602,8 @@ mod tests {
         let mac = Nextcloud::new(account(&server), "pw".into()).unwrap();
         let pc = Nextcloud::new(account(&server), "pw".into()).unwrap();
         // The folder doesn't exist yet: reading creates it, with its parent.
-        assert!(pc.read("PC").unwrap().is_empty());
+        assert!(pc.read("PC", false).is_err());
+        assert!(pc.read("PC", true).unwrap().is_empty());
         let entry = Entry {
             value: Some("Dining".into()),
             time: 1.5,
@@ -611,13 +616,13 @@ mod tests {
         .unwrap();
         pc.write(&SyncFile::new("PC", Default::default())).unwrap();
         // Each device reads only the others' files.
-        let files = pc.read("PC").unwrap();
+        let files = pc.read("PC", true).unwrap();
         assert_eq!(files.len(), 1);
         assert_eq!(files[0].device, "MAC");
         assert_eq!(files[0].entries["txn:x"], entry);
-        assert_eq!(mac.read("MAC").unwrap()[0].device, "PC");
+        assert_eq!(mac.read("MAC", false).unwrap()[0].device, "PC");
 
         let wrong = Nextcloud::new(account(&server), "nope".into()).unwrap();
-        assert_eq!(wrong.read("PC").unwrap_err().to_string(), SIGNED_OUT);
+        assert_eq!(wrong.read("PC", false).unwrap_err().to_string(), SIGNED_OUT);
     }
 }

@@ -130,6 +130,10 @@ export component AppWindow inherits Window {
     in property <string> data-dir;
 
     // Sync between devices
+    in property <[string]> sync-modes;
+    in-out property <int> sync-mode-index;
+    in property <string> this-device;
+    callback change-sync-mode(int);
     in property <bool> cloud-on;
     in property <string> cloud-account;
     in property <string> cloud-status;
@@ -384,6 +388,10 @@ export component AppWindow inherits Window {
                 busy: root.busy;
                 interval-index <=> root.interval-index;
                 data-dir: root.data-dir;
+                sync-modes: root.sync-modes;
+                sync-mode-index <=> root.sync-mode-index;
+                this-device: root.this-device;
+                change-sync-mode(index) => { root.change-sync-mode(index); }
                 cloud-on: root.cloud-on;
                 cloud-account: root.cloud-account;
                 cloud-status: root.cloud-status;
