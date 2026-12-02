@@ -131,11 +131,11 @@ impl Config {
     /// Written to a temporary file first, so a crash never leaves half a file.
     pub fn save(&self, data_dir: &Path) -> Result<()> {
         let path = Config::path(data_dir);
-        let tmp = path.with_extension("json.tmp");
         std::fs::create_dir_all(data_dir)?;
-        std::fs::write(&tmp, serde_json::to_vec_pretty(self)?)
-            .with_context(|| format!("writing {}", tmp.display()))?;
-        std::fs::rename(&tmp, &path).with_context(|| format!("writing {}", path.display()))?;
+        let mut tmp = tempfile::NamedTempFile::new_in(data_dir)?;
+        serde_json::to_writer(&mut tmp, self)?;
+        tmp.persist(&path)
+            .with_context(|| format!("writing {}", path.display()))?;
         Ok(())
     }
 }
@@ -171,7 +171,10 @@ pub fn category_icons(conn: &Connection) -> Result<BTreeMap<String, String>> {
         .unwrap_or_default())
 }
 
-fn set_category_icons(conn: &Connection, icons: &BTreeMap<String, String>) -> Result<()> {
+pub(crate) fn set_category_icons(
+    conn: &Connection,
+    icons: &BTreeMap<String, String>,
+) -> Result<()> {
     db::meta_set(conn, "category_icons", &serde_json::to_string(icons)?)
 }
 
@@ -199,12 +202,13 @@ pub fn snapshot(conn: &Connection) -> Result<BTreeMap<String, String>> {
             out.entry(rule_key(&r)).or_insert_with(|| name.to_string());
         }
     }
-    for t in db::all_txns(conn)? {
-        if t.category_source == CategorySource::User
-            && let Some(name) = t.category_id.and_then(|id| names.get(&id))
-        {
-            out.insert(format!("txn:{}", t.id), name.to_string());
-        }
+    let mut stmt = conn.prepare(
+        "SELECT t.id, c.name FROM transactions t JOIN categories c ON c.id = t.category_id
+         WHERE t.category_source = 'user'",
+    )?;
+    let mut choices = stmt.query([])?;
+    while let Some(row) = choices.next()? {
+        out.insert(format!("txn:{}", row.get::<_, String>(0)?), row.get(1)?);
     }
     Ok(out)
 }
@@ -232,7 +236,10 @@ pub fn merge(
             state.entries.insert(key.clone(), entry);
         }
     }
-    for file in remote.iter().filter(|f| f.device != device) {
+    for file in remote
+        .iter()
+        .filter(|f| f.version == 1 && f.device != device)
+    {
         for (key, entry) in &file.entries {
             if state
                 .entries
@@ -262,20 +269,27 @@ pub fn apply(conn: &Connection, changes: &Changes) -> Result<()> {
     for c in db::categories(&tx)? {
         ids.entry(c.name).or_insert(c.id);
     }
-    let mut category_id = |name: &str, kind: CategoryKind| -> Result<i64> {
+    for (key, value) in changes {
+        if let (Some(name), Some(kind)) = (key.strip_prefix("category:"), value) {
+            let kind = CategoryKind::parse(kind);
+            if let Some(id) = ids.get(name) {
+                tx.execute(
+                    "UPDATE categories SET kind = ?1 WHERE id = ?2",
+                    (kind.as_str(), id),
+                )?;
+            } else {
+                ids.insert(name.to_string(), db::add_category(&tx, name, kind)?);
+            }
+        }
+    }
+    let mut category_id = |name: &str| -> Result<i64> {
         if let Some(id) = ids.get(name) {
             return Ok(*id);
         }
-        let id = db::add_category(&tx, name, kind)?;
+        let id = db::add_category(&tx, name, CategoryKind::Expense)?;
         ids.insert(name.to_string(), id);
         Ok(id)
     };
-    // Categories first, so rules and choices that use them get the right kind.
-    for (key, value) in changes {
-        if let (Some(name), Some(kind)) = (key.strip_prefix("category:"), value) {
-            category_id(name, CategoryKind::parse(kind))?;
-        }
-    }
     let mut icons = category_icons(&tx)?;
     let mut rules_by_key: HashMap<String, Vec<i64>> = HashMap::new();
     for r in db::rules(&tx)? {
@@ -292,32 +306,47 @@ pub fn apply(conn: &Connection, changes: &Changes) -> Result<()> {
                 db::delete_rule(&tx, *id)?;
             }
             if let Some(name) = value {
-                rule.category_id = category_id(name, CategoryKind::Expense)?;
+                rule.category_id = category_id(name)?;
                 db::add_rule(&tx, &rule)?;
             }
         } else if let Some(id) = key.strip_prefix("txn:")
             && db::txn(&tx, id)?.is_some()
         {
             match value {
-                Some(name) => db::set_txn_category(
-                    &tx,
-                    id,
-                    Some(category_id(name, CategoryKind::Expense)?),
-                    CategorySource::User,
-                )?,
+                Some(name) => {
+                    db::set_txn_category(&tx, id, Some(category_id(name)?), CategorySource::User)?
+                }
                 None => db::set_txn_category(&tx, id, None, CategorySource::None)?,
             }
         }
     }
+    for (key, value) in changes {
+        if let Some(name) = key.strip_prefix("category:")
+            && value.is_none()
+            && !db::DEFAULT_CATEGORIES
+                .iter()
+                .any(|(default, _)| *default == name)
+        {
+            tx.execute(
+                "DELETE FROM categories WHERE name = ?1
+                 AND NOT EXISTS (SELECT 1 FROM rules WHERE category_id = categories.id)
+                 AND NOT EXISTS (SELECT 1 FROM transactions
+                                 WHERE category_id = categories.id AND category_source = 'user')",
+                [name],
+            )?;
+        }
+    }
     set_category_icons(&tx, &icons)?;
     tx.commit()?;
-    categorize::apply_all(conn)?;
+    if changes.keys().any(|key| !key.starts_with("icon:")) {
+        categorize::apply_all(conn)?;
+    }
     Ok(())
 }
 
 /// One merge against the other devices' files: records local changes, applies
 /// remote ones, and returns this device's file to upload and whether the
-/// database changed. Clears `observed` first when there are no transactions,
+/// database changed. Clears observed transaction choices when there are no transactions,
 /// since that means a new or erased database, not that every choice was
 /// removed by hand.
 pub fn sync_with(
@@ -325,19 +354,20 @@ pub fn sync_with(
     config: &mut Config,
     remote: &[SyncFile],
 ) -> Result<(SyncFile, bool)> {
-    if db::all_txns(conn)?.is_empty() {
-        config.state.observed.clear();
-    }
     let mut state = config.state.clone();
-    let changes = merge(
-        &mut state,
-        &snapshot(conn)?,
-        remote,
-        &config.device,
-        now_seconds(),
-    );
-    apply(conn, &changes)?;
-    state.observed = snapshot(conn)?;
+    if !conn.query_row("SELECT EXISTS(SELECT 1 FROM transactions)", [], |r| {
+        r.get::<_, bool>(0)
+    })? {
+        state.observed.retain(|key, _| !key.starts_with("txn:"));
+    }
+    let local = snapshot(conn)?;
+    let changes = merge(&mut state, &local, remote, &config.device, now_seconds());
+    state.observed = if changes.is_empty() {
+        local
+    } else {
+        apply(conn, &changes)?;
+        snapshot(conn)?
+    };
     config.state = state;
     let file = SyncFile::new(&config.device, config.state.entries.clone());
     Ok((file, !changes.is_empty()))
@@ -476,6 +506,60 @@ mod tests {
         assert_eq!(key, "rule:merchant|regex|sfin:1|-500||A|B");
         let back = parse_rule_key(&key).unwrap();
         assert_eq!(rule_key(&back), key);
+    }
+
+    #[test]
+    fn icon_removal_syncs_before_bank_setup() {
+        let conn = db::open_in_memory().unwrap();
+        let mut config = Config::for_device("A".into());
+        set_category_icons(&conn, &map(&[("Dining", "fork.knife")])).unwrap();
+        sync_with(&conn, &mut config, &[]).unwrap();
+        set_category_icons(&conn, &BTreeMap::new()).unwrap();
+        let (file, _) = sync_with(&conn, &mut config, &[]).unwrap();
+        assert_eq!(file.entries["icon:Dining"].value, None);
+        assert!(category_icons(&conn).unwrap().is_empty());
+    }
+
+    #[test]
+    fn newer_category_kind_preserves_local_id() {
+        let conn = db::open_in_memory().unwrap();
+        let id = db::add_category(&conn, "Shared", CategoryKind::Expense).unwrap();
+        apply(
+            &conn,
+            &[("category:Shared".into(), Some("income".into()))].into(),
+        )
+        .unwrap();
+        let category = db::categories(&conn)
+            .unwrap()
+            .into_iter()
+            .find(|c| c.id == id)
+            .unwrap();
+        assert_eq!(category.kind, CategoryKind::Income);
+    }
+
+    #[test]
+    fn renamed_category_moves_icon_and_keeps_referenced_categories() {
+        let a = db::open_in_memory().unwrap();
+        let b = db::open_in_memory().unwrap();
+        let mut ca = Config::for_device("A".into());
+        let mut cb = Config::for_device("B".into());
+        let id = db::add_category(&a, "Coffee", CategoryKind::Expense).unwrap();
+        set_category_icons(&a, &map(&[("Coffee", "mug.fill")])).unwrap();
+        let (file, _) = sync_with(&a, &mut ca, &[]).unwrap();
+        sync_with(&b, &mut cb, &[file]).unwrap();
+
+        db::rename_category(&a, id, "Cafe").unwrap();
+        let (file, _) = sync_with(&a, &mut ca, &[]).unwrap();
+        sync_with(&b, &mut cb, &[file]).unwrap();
+        assert!(db::category_id(&b, "Coffee").unwrap().is_none());
+        assert_eq!(snapshot(&a).unwrap(), snapshot(&b).unwrap());
+        assert_eq!(category_icons(&b).unwrap(), map(&[("Cafe", "mug.fill")]));
+
+        let cafe = db::category_id(&b, "Cafe").unwrap().unwrap();
+        categorize::add_contains_rule(&b, "LATTE", cafe).unwrap();
+        apply(&b, &[("category:Cafe".into(), None)].into()).unwrap();
+        assert_eq!(db::category_id(&b, "Cafe").unwrap(), Some(cafe));
+        assert_eq!(db::rules(&b).unwrap().len(), 1);
     }
 
     #[test]

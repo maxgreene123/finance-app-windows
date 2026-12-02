@@ -393,17 +393,19 @@ pub fn server_url(text: &str) -> Result<Url> {
     if !text.contains("://") {
         text = format!("https://{text}");
     }
-    // Keep only the server part of a pasted page address.
-    for page in ["/index.php", "/apps/", "/login"] {
-        if let Some(i) = text.find(page) {
-            text.truncate(i);
-        }
-    }
-    let text = text.trim_end_matches('/');
-    let url = Url::parse(text)
+    let mut url = Url::parse(&text)
         .ok()
-        .filter(|u| u.host_str().is_some_and(|h| !h.is_empty()))
+        .filter(|u| u.host_str().is_some() && u.username().is_empty() && u.password().is_none())
         .context("Enter your Nextcloud server address, such as cloud.example.com.")?;
+    let path = url
+        .path()
+        .split('/')
+        .take_while(|part| !matches!(*part, "index.php" | "apps" | "login"))
+        .collect::<Vec<_>>()
+        .join("/");
+    url.set_path(path.trim_end_matches('/'));
+    url.set_query(None);
+    url.set_fragment(None);
     if url.scheme() != "https" {
         bail!("The Nextcloud server must use HTTPS.");
     }
@@ -427,6 +429,14 @@ pub fn folder_path(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sign_in_address_keeps_hostname_and_install_path() {
+        let url =
+            server_url("https://login.example.com/my%20cloud/login?redirect=/apps/files#main")
+                .unwrap();
+        assert_eq!(url.as_str(), "https://login.example.com/my%20cloud");
+    }
 
     #[test]
     fn parses_server_addresses() {

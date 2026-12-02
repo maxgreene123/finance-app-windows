@@ -3,16 +3,13 @@ slint::include_modules!();
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fmt::Display;
-use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::pin::Pin;
 use std::process::Command;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
-use std::task::{Poll, Waker};
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Datelike, Duration, Local, NaiveDate, Utc};
 use rusqlite::Connection;
 use slint::winit_030::{WinitWindowAccessor, winit};
@@ -864,25 +861,26 @@ impl App {
         };
         let app = self.clone();
         let _ = slint::spawn_local(async move {
+            let account = client.account.clone();
             let reader = client.clone();
             let result = match background(move || reader.read(&device)).await {
-                Ok(remote) => match app.merge_cloud(&remote) {
+                Ok(remote) => match app.merge_cloud(&account, &remote) {
                     Ok(file) => background(move || client.write(&file)).await,
                     Err(e) => Err(e),
                 },
                 Err(e) => Err(e),
             };
-            app.finish_cloud_sync(result);
+            app.finish_cloud_sync(&account, result);
         });
     }
 
     /// On the UI thread, so no edit lands between reading and applying.
-    fn merge_cloud(&self, remote: &[SyncFile]) -> Result<SyncFile> {
+    fn merge_cloud(&self, account: &NextcloudAccount, remote: &[SyncFile]) -> Result<SyncFile> {
         let ui = self.ui();
         let mut st = self.st.borrow_mut();
         let st = &mut *st;
-        if st.cloud.nextcloud.is_none() {
-            bail!("sync was stopped");
+        if st.cloud.nextcloud.as_ref() != Some(account) {
+            bail!("sync settings changed");
         }
         let (file, changed) = cloud_sync::sync_with(&st.conn, &mut st.cloud, remote)?;
         st.cloud.save(&st.data_dir)?;
@@ -892,15 +890,13 @@ impl App {
         Ok(file)
     }
 
-    fn finish_cloud_sync(&self, result: Result<()>) {
+    fn finish_cloud_sync(&self, account: &NextcloudAccount, result: Result<()>) {
         let ui = self.ui();
         let again = {
             let mut st = self.st.borrow_mut();
             let st = &mut *st;
             st.cloud_busy = false;
-            if st.cloud.nextcloud.is_none() {
-                st.cloud_error = None;
-            } else {
+            if st.cloud.nextcloud.as_ref() == Some(account) {
                 st.cloud_error = result
                     .and_then(|()| {
                         st.cloud.last_sync = Some(Utc::now().to_rfc3339());
@@ -1065,10 +1061,7 @@ impl App {
         let mut st = self.st.borrow_mut();
         st.stop_cloud_sync();
         st.show_cloud(&ui);
-        show_info(
-            &ui,
-            "Stopped syncing. This PC's sign-in was removed from Nextcloud.",
-        );
+        show_info(&ui, "Stopped syncing with Nextcloud.");
     }
 }
 
@@ -1513,41 +1506,16 @@ fn nextcloud_client(account: NextcloudAccount) -> Result<Nextcloud> {
     Nextcloud::new(account, password)
 }
 
-/// A result from a background thread, and who waits for it.
-type Slot<T> = Arc<Mutex<(Option<Result<T>>, Option<Waker>)>>;
-
-/// A result from a background thread, awaited on the UI thread.
-struct Pending<T>(Slot<T>);
-
-impl<T> Future for Pending<T> {
-    type Output = Result<T>;
-
-    fn poll(self: Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> Poll<Result<T>> {
-        let mut slot = self.0.lock().unwrap();
-        match slot.0.take() {
-            Some(result) => Poll::Ready(result),
-            None => {
-                slot.1 = Some(cx.waker().clone());
-                Poll::Pending
-            }
-        }
-    }
-}
-
-/// Runs blocking `work` (network, a second connection) on its own thread.
-fn background<T: Send + 'static>(work: impl FnOnce() -> Result<T> + Send + 'static) -> Pending<T> {
-    let shared: Slot<T> = Arc::new(Mutex::new((None, None)));
-    let slot = shared.clone();
+async fn background<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T> + Send + 'static,
+) -> Result<T> {
+    let (sender, receiver) = futures_channel::oneshot::channel();
     std::thread::spawn(move || {
-        let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(work))
-            .unwrap_or_else(|_| Err(anyhow!("the background task stopped unexpectedly")));
-        let mut slot = slot.lock().unwrap();
-        slot.0 = Some(result);
-        if let Some(waker) = slot.1.take() {
-            waker.wake();
-        }
+        let _ = sender.send(work());
     });
-    Pending(shared)
+    receiver
+        .await
+        .context("the background task stopped unexpectedly")?
 }
 
 fn sync_due(conn: &Connection, interval_index: i32) -> bool {

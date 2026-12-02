@@ -210,10 +210,21 @@ pub fn add_category(conn: &Connection, name: &str, kind: CategoryKind) -> Result
 }
 
 pub fn rename_category(conn: &Connection, id: i64, name: &str) -> Result<()> {
-    conn.execute(
+    let tx = conn.unchecked_transaction()?;
+    let old: String = tx.query_row("SELECT name FROM categories WHERE id = ?1", [id], |r| {
+        r.get(0)
+    })?;
+    let name = name.trim();
+    tx.execute(
         "UPDATE categories SET name = ?1 WHERE id = ?2",
-        params![name.trim(), id],
+        params![name, id],
     )?;
+    let mut icons = crate::cloud_sync::category_icons(&tx)?;
+    if let Some(symbol) = icons.remove(&old) {
+        icons.insert(name.to_string(), symbol);
+        crate::cloud_sync::set_category_icons(&tx, &icons)?;
+    }
+    tx.commit()?;
     Ok(())
 }
 
